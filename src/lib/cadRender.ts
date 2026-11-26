@@ -104,6 +104,36 @@ function runOpenScad(workDir: string, args: string[]): Promise<{ renderMs: numbe
   });
 }
 
+/** 读二进制 STL 的最低 z（OpenSCAD 用 --export-format=binstl，输出必为二进制）。 */
+function stlMinZ(stl: Buffer): number | null {
+  if (stl.length < 84) return null;
+  const count = stl.readUInt32LE(80);
+  if (stl.length !== 84 + count * 50) return null;
+  let min = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < count; i += 1) {
+    const base = 84 + i * 50;
+    for (let v = 0; v < 3; v += 1) {
+      const z = stl.readFloatLE(base + 12 + v * 12 + 8);
+      if (z < min) min = z;
+    }
+  }
+  return Number.isFinite(min) ? min : null;
+}
+
+/** 整体沿 z 平移二进制 STL。 */
+function shiftStlZ(stl: Buffer, dz: number): Buffer {
+  const out = Buffer.from(stl);
+  const count = out.readUInt32LE(80);
+  for (let i = 0; i < count; i += 1) {
+    const base = 84 + i * 50;
+    for (let v = 0; v < 3; v += 1) {
+      const off = base + 12 + v * 12 + 8;
+      out.writeFloatLE(out.readFloatLE(off) + dz, off);
+    }
+  }
+  return out;
+}
+
 export async function renderCadSource(source: string, values: CadValues = {}): Promise<CadRender> {
   assertSafeCadSource(source);
   const args = ["--export-format=binstl", "-o", "model.stl"];
@@ -125,7 +155,7 @@ export async function renderCadSource(source: string, values: CadValues = {}): P
       throw new CadError("OpenSCAD 没有输出 STL。" + stderr, 422, "render");
     }
     if (stats.size > MAX_STL_BYTES) throw new CadError("输出的 STL 超过 80 MB。", 422, "stl_size");
-    const stl = await fs.readFile(output);
+    let stl = await fs.readFile(output);
     let report;
     try {
       report = checkStl(parseStl(stl));
@@ -133,11 +163,23 @@ export async function renderCadSource(source: string, values: CadValues = {}): P
       const message = err instanceof Error ? err.message : String(err);
       throw new CadError("OpenSCAD 输出的 STL 无法读取：" + message + stderr, 422, "render");
     }
+    // 落床修正：模型可能整体在 z 负半轴或悬空，切片会打在床下/空中。
+    const bedWarnings: string[] = [];
+    const minZ = stlMinZ(stl);
+    if (minZ !== null && Math.abs(minZ) > 0.01) {
+      stl = shiftStlZ(stl, -minZ) as typeof stl;
+      report = checkStl(parseStl(stl));
+      bedWarnings.push(
+        minZ < 0
+          ? `零件原本低于热床 ${Math.abs(minZ).toFixed(2)} mm，已自动抬到 z=0。`
+          : `零件原本悬空 ${minZ.toFixed(2)} mm，已自动落到热床。`,
+      );
+    }
     const { size, triangles, volume } = report;
     if (size.some((axis) => axis > 270)) {
       throw new CadError("零件包围盒有一轴超过 270 mm：" + size.map((n) => n.toFixed(2)).join(" × ") + " mm。", 422, "bounds");
     }
-    const warnings: string[] = [];
+    const warnings: string[] = [...bedWarnings];
     if (triangles > 400_000) warnings.push("模型超过 40 万个三角面，预览和切片可能较慢。");
     if (volume === null) warnings.push("模型网格不水密，切片时请检查层预览。");
     return { stl, renderMs, size, triangles, volume, watertight: volume !== null, warnings };
