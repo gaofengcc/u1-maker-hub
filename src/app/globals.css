@@ -1825,3 +1825,67 @@ thead th {
     font-size: 13px;
   }
 }
+
+/* 内置模板卡片（常用零件） */
+.cad-templates {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 10px;
+}
+
+.cad-template-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  text-align: left;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.cad-template-card strong {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.cad-template-card span {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.cad-template-card:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.cad-template-card:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@media (max-width: 640px) {
+  .cad-templates {
+    display: flex;
+    overflow-x: auto;
+    gap: 8px;
+    padding-bottom: 4px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .cad-templates::-webkit-scrollbar {
+    display: none;
+  }
+
+  .cad-template-card {
+    flex: 0 0 64%;
+    min-width: 0;
+  }
+}

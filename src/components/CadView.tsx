@@ -16,6 +16,13 @@ const dimensionFormat = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 
 
 type Settings = { printerConfigured: boolean; tools: ToolLoad[] };
 type Draft = Record<string, string>;
+type CadTemplateSummary = {
+  id: string;
+  name: string;
+  summary: string;
+  tags: string[];
+  params: CadParameter[];
+};
 
 function formatSize(size: CadResult["size"]) {
   return size.map((value) => dimensionFormat.format(value)).join(" × ") + " mm";
@@ -32,6 +39,13 @@ async function generateCad(prompt: string): Promise<CadResult> {
   throw new Error([body?.error ?? `生成失败（${response.status}）`, body?.raw].filter(Boolean).join("\n\n"));
 }
 
+async function generateTemplate(templateId: string): Promise<CadResult> {
+  return api<CadResult>("/api/cad/from-template", {
+    method: "POST",
+    body: JSON.stringify({ templateId }),
+  });
+}
+
 function Failure({ message, retry, busy }: { message: string; retry: () => void; busy: boolean }) {
   return (
     <section className="notice error cad-error" role="alert">
@@ -44,9 +58,10 @@ function Failure({ message, retry, busy }: { message: string; retry: () => void;
 export function CadView({ settings }: { settings: Settings }) {
   const [prompt, setPrompt] = useState("");
   const [recent, setRecent] = useState<CadResult[]>([]);
+  const [templates, setTemplates] = useState<CadTemplateSummary[]>([]);
   const [result, setResult] = useState<CadResult | null>(null);
   const [generating, setGenerating] = useState(false);
-  const [error, setError] = useState<{ message: string; prompt: string } | null>(null);
+  const [error, setError] = useState<{ message: string; retry: () => void } | null>(null);
 
   const updateRecent = useCallback((next: CadResult) => {
     setRecent((items) => items.map((item) => item.id === next.id ? next : item));
@@ -63,6 +78,14 @@ export function CadView({ settings }: { settings: Settings }) {
     return () => controller.abort();
   }, []);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    api<CadTemplateSummary[]>("/api/cad/templates", { cache: "no-store", signal: controller.signal })
+      .then(setTemplates)
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
+
   const generate = async (description: string) => {
     if (!description.trim() || generating) return;
     setGenerating(true);
@@ -72,7 +95,22 @@ export function CadView({ settings }: { settings: Settings }) {
       setResult(next);
       setRecent((items) => [next, ...items].slice(0, 30));
     } catch (e) {
-      setError({ message: (e as Error).message, prompt: description });
+      setError({ message: (e as Error).message, retry: () => void generate(description) });
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const useTemplate = async (template: CadTemplateSummary) => {
+    if (generating) return;
+    setGenerating(true);
+    setError(null);
+    try {
+      const next = await generateTemplate(template.id);
+      setResult(next);
+      setRecent((items) => [next, ...items].slice(0, 30));
+    } catch (e) {
+      setError({ message: (e as Error).message, retry: () => void useTemplate(template) });
     } finally {
       setGenerating(false);
     }
@@ -85,8 +123,30 @@ export function CadView({ settings }: { settings: Settings }) {
 
   return (
     <main className="container cad-page">
+      <section className="panel cad-template-panel" aria-labelledby="cad-templates-title">
+        <div className="cad-panel-title">
+          <h1 id="cad-templates-title">常用零件</h1>
+          {generating && <span className="small muted cad-render-status"><span className="cad-spinner" aria-hidden="true" />生成中…</span>}
+        </div>
+        <div className="cad-templates" role="list">
+          {templates.map((template) => (
+            <button
+              type="button"
+              className="cad-template-card"
+              key={template.id}
+              role="listitem"
+              onClick={() => void useTemplate(template)}
+              disabled={generating}
+            >
+              <strong>{template.name}</strong>
+              <span>{template.summary}</span>
+            </button>
+          ))}
+          {templates.length === 0 && <span className="small muted">正在加载模板…</span>}
+        </div>
+      </section>
       <form className="panel cad-input-panel" onSubmit={submit}>
-        <h1>文字生成标准零件</h1>
+        <h1>或者用一句话描述</h1>
         <label className="sr-only" htmlFor="cad-prompt">零件描述</label>
         <textarea id="cad-prompt" className="input cad-prompt" value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="例如，做一个 60×40 的 L 型角码，M4 螺丝孔，壁厚 4 mm" rows={3} />
         <div className="cad-examples" role="group" aria-label="示例描述">
@@ -118,7 +178,7 @@ export function CadView({ settings }: { settings: Settings }) {
         </div>
       </form>
 
-      {error && <Failure message={error.message} busy={generating} retry={() => void generate(error.prompt)} />}
+      {error && <Failure message={error.message} busy={generating} retry={error.retry} />}
       {result && (
         <CadPart
           key={result.id}

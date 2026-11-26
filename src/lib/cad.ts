@@ -47,13 +47,15 @@ function parseModel(raw: unknown): CadModelInput {
     if (!isObject(item)) throw new Error("params 中的每一项必须是对象。");
     const { key, label, value, min, max, step, unit } = item;
     if (typeof key !== "string" || !CAD_KEY.test(key) || keys.has(key)) throw new Error("参数 key 无效或重复。");
-    if (typeof label !== "string" || !label.trim() || unit !== "mm"
+    const unitOk = unit === "mm" || unit === "个";
+    const integerOk = unit === "个" ? Number.isInteger(value) && Number.isInteger(min) && Number.isInteger(max) : true;
+    if (typeof label !== "string" || !label.trim() || !unitOk
       || !isNumber(value) || !isNumber(min) || !isNumber(max) || !isNumber(step)
-      || min > value || value > max || step <= 0) {
+      || min > value || value > max || step <= 0 || !integerOk) {
       throw new Error("参数 " + key + " 的名称、数值、范围、步长或单位无效。");
     }
     keys.add(key);
-    return { key, label: label.trim(), value, min, max, step, unit };
+    return { key, label: label.trim(), value, min, max, step, unit: unit as CadParameter["unit"] };
   });
   const defaults = new Map<string, number>();
   const assignment = new RegExp("^\\s*([\\w$]+)\\s*=\\s*(" + SCAD_NUMBER + ")\\s*;", "i");
@@ -139,9 +141,11 @@ function normalizeValues(params: CadParameter[], previous: CadValues, raw: unkno
       throw new CadError("未知参数或参数值不是有效数字：" + key, 400, "values");
     }
   }
-  return Object.fromEntries(params.map(({ key, min, max }) => {
+  return Object.fromEntries(params.map(({ key, min, max, unit }) => {
     const value = Object.prototype.hasOwnProperty.call(raw, key) ? raw[key] as number : previous[key];
-    return [key, Math.min(max, Math.max(min, value))];
+    const clamped = Math.min(max, Math.max(min, value));
+    // 计数类参数（孔数/行列数）必须是整数，否则 OpenSCAD 的 for 循环会出现半次
+    return [key, unit === "个" ? Math.round(clamped) : clamped];
   }));
 }
 
@@ -158,10 +162,11 @@ function renderRecord(values: CadValues, renderMs: number): RenderRecord {
   return { id: crypto.randomUUID(), at: new Date().toISOString(), values, renderMs };
 }
 
-export async function createCadModel(prompt: string, model: CadModelInput): Promise<CadResult> {
+export async function createCadModel(prompt: string, model: CadModelInput, rawValues?: unknown): Promise<CadResult> {
   const input = parseModel(model);
+  const defaults = Object.fromEntries(input.params.map(({ key, value }) => [key, value]));
+  const values = rawValues === undefined ? defaults : normalizeValues(input.params, defaults, rawValues);
   const id = "cad_" + crypto.randomUUID();
-  const values = Object.fromEntries(input.params.map(({ key, value }) => [key, value]));
   const { stl, ...report } = await renderCadSource(input.scad, values);
   const render = renderRecord(values, report.renderMs);
   const meta: CadMeta = { ...input, ...report, id, prompt, createdAt: render.at, values, renders: [render] };

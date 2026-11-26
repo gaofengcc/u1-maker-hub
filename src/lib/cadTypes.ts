@@ -5,7 +5,7 @@ export type CadParameter = {
   min: number;
   max: number;
   step: number;
-  unit: "mm";
+  unit: "mm" | "个";
 };
 
 export type CadValues = Record<string, number>;
