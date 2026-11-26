@@ -122,6 +122,7 @@ export async function readProject(file: string): Promise<ProjectInfo> {
 
 /** 返回指定盘实际引用到的模型耗材序号（1-based，去重并排序）。 */
 export async function plateFilaments(file: string, plate: number): Promise<number[]> {
+  if (/\.stl$/i.test(file)) return [1];
   const zip = await JSZip.loadAsync(fs.readFileSync(file));
   const modelText = (await zip.file(MODEL_SETTINGS)?.async("string")) ?? "";
   const blocks = modelText.match(/<plate>[\s\S]*?<\/plate>/g) ?? [];

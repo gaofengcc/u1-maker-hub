@@ -21,7 +21,7 @@ update-locale LANG=en_US.UTF-8
 
 echo "==> base packages"
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends curl ca-certificates git xz-utils rsync >/dev/null
+apt-get install -y -qq --no-install-recommends curl ca-certificates git xz-utils rsync openscad >/dev/null
 
 echo "==> Node.js 22"
 if ! command -v node >/dev/null || [[ $(node -v) != v22* ]]; then

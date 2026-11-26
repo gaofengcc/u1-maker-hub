@@ -97,6 +97,7 @@ Snapmaker Space 的模型省事得多——它们自带完整的 U1 四喷头配
 ## 📋 运行要求
 
 - 🧠 **OrcaSlicer 2.4 或更新版本。** macOS 上 `brew install --cask orcaslicer`；Linux 见 `deploy/setup-lxc.sh`。Snapmaker 定制版 Orca 的命令行处理新版拓竹文件会段错误，所以不用它
+- 🧰 **文字生成零件**通过设置中的 AI 配置生成 OpenSCAD 源码，再由 Linux 上的 `/usr/bin/openscad` 渲染。Docker 镜像与 LXC 初始化脚本安装该依赖。经反向代理访问时，由代理覆盖 `X-Forwarded-For` 为实际客户端地址，以便生成接口按 IP 限流。
 - 🟢 **Node 20 或更新版本**，以及 pnpm
 - 👤 **下载 MakerWorld 的文件需要拓竹账号**。只搜索不需要
 - 🖨️ **同一局域网里的 Snapmaker U1**。它的 Moonraker 接口得允许这台机器访问，见「常见问题」

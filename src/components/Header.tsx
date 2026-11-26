@@ -16,6 +16,7 @@ const LINKS = [
   { href: "/saved", label: "收藏", short: "收藏", Icon: HeartIcon },
   { href: "/plate", label: "打印盘", short: "盘", Icon: PlateIcon },
   { href: "/upload", label: "上传模型", short: "上传", Icon: UploadIcon },
+  { href: "/cad", label: "零件", short: "零件", Icon: CubeIcon },
   { href: "/printer", label: "我的打印机", short: "打印机", Icon: PrinterIcon },
   { href: "/history", label: t("header.history"), short: t("header.history"), Icon: PrintsIcon },
   { href: "/settings", label: "设置", short: "设置", Icon: GearIcon },

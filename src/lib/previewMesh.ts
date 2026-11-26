@@ -35,9 +35,15 @@ export function loadUploadMesh(uploadId: string, plate = 1): Promise<MeshData> {
   return loadMesh(`/api/uploads/${uploadId}/mesh?plate=${plate}`);
 }
 
-function loadMesh(url: string): Promise<MeshData> {
+/** CAD 零件预览。renderId 区分同一零件的参数重渲染结果。 */
+export function loadCadMesh(id: string, renderId?: string): Promise<MeshData> {
+  const query = renderId ? `?render=${encodeURIComponent(renderId)}` : "";
+  return loadMesh(`/api/cad/${encodeURIComponent(id)}/mesh${query}`, false);
+}
+
+function loadMesh(url: string, cacheable = true): Promise<MeshData> {
   const key = url;
-  let pending = cache.get(key);
+  let pending = cacheable ? cache.get(key) : undefined;
   if (!pending) {
     pending = fetch(url).then(async (res) => {
       if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? `Preview failed (${res.status}).`);
@@ -45,7 +51,7 @@ function loadMesh(url: string): Promise<MeshData> {
     });
     // A failed download can be retried later.
     pending.catch(() => cache.delete(key));
-    cache.set(key, pending);
+    if (cacheable) cache.set(key, pending);
   }
   return pending;
 }
