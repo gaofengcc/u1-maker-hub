@@ -1,0 +1,27 @@
+[Unit]
+Description=CAD build123d worker
+After=network.target
+
+[Service]
+Type=simple
+User=gaofeng
+Group=gaofeng
+ExecStart=/opt/cad-env/bin/python /home/gaofeng/code/wt/cad/worker/cad_worker.py
+Restart=always
+RestartSec=2
+RuntimeDirectory=cad-worker
+RuntimeDirectoryMode=0750
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/run/cad-worker
+MemoryMax=4G
+CPUQuota=400%
+RestrictAddressFamilies=AF_UNIX
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

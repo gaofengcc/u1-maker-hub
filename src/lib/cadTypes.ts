@@ -16,7 +16,11 @@ export type CadResult = {
   summary: string;
   prompt: string;
   params: CadParameter[];
+  /** 旧模型的 OpenSCAD 源码。新模型中保留为空字符串以兼容旧客户端。 */
   scad: string;
+  script?: string;
+  engine: "b3d" | "scad";
+  features?: { label: string; valueMm: number; axis: "X" | "Y" | "Z" }[];
   values: CadValues;
   renderId: string;
   createdAt: string;

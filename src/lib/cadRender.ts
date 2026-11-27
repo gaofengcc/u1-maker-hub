@@ -105,7 +105,7 @@ function runOpenScad(workDir: string, args: string[]): Promise<{ renderMs: numbe
 }
 
 /** 读二进制 STL 的最低 z（OpenSCAD 用 --export-format=binstl，输出必为二进制）。 */
-function stlMinZ(stl: Buffer): number | null {
+export function stlMinZ(stl: Buffer): number | null {
   if (stl.length < 84) return null;
   const count = stl.readUInt32LE(80);
   if (stl.length !== 84 + count * 50) return null;
@@ -121,7 +121,7 @@ function stlMinZ(stl: Buffer): number | null {
 }
 
 /** 整体沿 z 平移二进制 STL。 */
-function shiftStlZ(stl: Buffer, dz: number): Buffer {
+export function shiftStlZ(stl: Buffer, dz: number): Buffer {
   const out = Buffer.from(stl);
   const count = out.readUInt32LE(80);
   for (let i = 0; i < count; i += 1) {

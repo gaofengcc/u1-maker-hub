@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { aiConfig } from "./aiHints.ts";
 import { assertSafeCadSource, CadError, CAD_KEY, renderCadSource, scadCode, SCAD_NUMBER } from "./cadRender.ts";
+import { assertSafeBuild123dSource, renderBuild123d } from "./cadEngine.ts";
 import type { CadParameter, CadResult, CadValues } from "./cadTypes.ts";
 import { DATA_DIR } from "./store.ts";
 
@@ -11,20 +12,43 @@ const MAX_RENDERS = 5;
 const CAD_ID = /^cad_[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const pending = ((globalThis as { __cadRenders?: Map<string, Promise<unknown>> }).__cadRenders ??= new Map());
 
-type CadModelInput = Pick<CadResult, "title" | "summary" | "params" | "scad">;
+type CadModelInput = Pick<CadResult, "title" | "summary" | "params"> & {
+  scad?: string;
+  script?: string;
+  engine?: "b3d" | "scad";
+  features?: CadFeature[];
+};
+type ParsedCadModel = Omit<CadModelInput, "scad" | "engine"> & {
+  scad: string;
+  engine: "b3d" | "scad";
+};
 type RenderRecord = { id: string; at: string; values: CadValues; renderMs: number };
-type CadMeta = Omit<CadResult, "stlUrl" | "renderId"> & { renders: RenderRecord[] };
+type CadMeta = Omit<CadResult, "stlUrl" | "renderId" | "scad" | "script" | "engine" | "features"> & {
+  scad?: string;
+  script?: string;
+  engine?: "b3d" | "scad";
+  features?: CadFeature[];
+  renders: RenderRecord[];
+};
+export type CadFeature = { label: string; valueMm: number; axis: "X" | "Y" | "Z" };
 
-const CAD_PROMPT = String.raw`你是机械零件建模工程师。根据用户的中文尺寸描述生成可直接渲染、可读可改的参数化 OpenSCAD 2021.01 源码。只返回以下结构的合法 JSON，不要 Markdown 围栏或额外说明。
-{"title":"零件标题","summary":"一句话说明用途","params":[{"key":"arm_a","label":"长边","value":60,"min":5,"max":200,"step":1,"unit":"mm"}],"scad":"arm_a = 60;\n$fn = 32;\n..."}
+const CAD_PROMPT = String.raw`你是机械零件建模工程师。根据用户的中文尺寸描述生成可直接由 build123d 0.13 执行的参数化 Python。只返回以下结构的合法 JSON，不要 Markdown 围栏、解释文字或 JSON 以外的内容。
+{"title":"零件标题","summary":"一句话说明用途","params":[{"key":"bar_w","label":"宽度","value":40,"min":5,"max":200,"step":1,"unit":"mm"},{"key":"bar_d","label":"深度","value":20,"min":5,"max":200,"step":1,"unit":"mm"},{"key":"bar_h","label":"高度","value":10,"min":1,"max":200,"step":1,"unit":"mm"}],"features":[{"label":"宽度","valueMm":40,"axis":"X"},{"label":"深度","valueMm":20,"axis":"Y"},{"label":"高度","valueMm":10,"axis":"Z"}],"script":"bar_w = 40\nbar_d = 20\nbar_h = 10\npart = Box(bar_w, bar_d, bar_h, align=(Align.CENTER, Align.CENTER, Align.MIN))"}
 
 要求：
-- 所有需要编辑的尺寸都放进 params。每个 key 使用英文字母、数字和下划线，以字母或下划线开头，互不重复。
-- 每个参数必须在源码顶部以顶层变量赋值声明，默认值须为与 value 相等的数值字面量，例如 arm_a = 60;。建模表达式实际引用这些变量，让 CLI 通过 -D 覆盖参数。
-- value、min、max、step 都是数字，min ≤ value ≤ max，step > 0。每个参数单位统一 mm。严格按 mm 建模，尊重指定尺寸和孔径。
-- 只生成一个实体，或在用户明确要求时生成多个实体。包围盒任何轴均不得超过 260 mm。
-- 使用 $fn = 32;，不调整 $fa 或 $fs。
-- 禁用 import()、surface()、include、use、dxf_*、import_stl、import_dxf、import_off。`;
+- 目标引擎是 build123d 0.13。script 必须是纯 Python 源码，最终实体必须赋给全局变量 part。worker 已注入 build123d 的公开名字（包括 Box、Cylinder、Sphere、Cone、Torus、Pos、Rot、fillet、chamfer、export_stl、export_step、Axis、Plane、Align、Mode、Sketch、Rectangle、Circle、Polygon、extrude、revolve、loft、sweep、make_face 等），不需要也不要写 import；仅允许 import math。
+- 按最终打印姿态建模，Z 轴朝上，零件站在自己最大的平面上，底面 z=0。避免依赖运行时文件、网络、环境变量、子进程或动态执行。
+- 向下的斜面与水平夹角达到 45° 或更大才免支撑。设计悬垂时遵守这一角度，必要时调整几何形状。
+- FDM 立壁厚度至少 0.8 mm，承力壁厚度至少 2 mm。孔直径至少 1 mm，并且能沿 Z 轴竖直打印时就采用竖直方向。
+- 滑动配合的单边间隙至少 0.2 mm。间隙不超过 0.76 mm 时会粘死，必须增大间隙或明确采用其他配合。
+- 所有外露竖直边默认使用 fillet，半径在 1.5 到 2 mm 之间。只有用户明确要求尖角时才保留尖角。不要对不存在或不适合圆角的边调用 fillet。
+- 用户说“洞穿”“穿过”或“卡进去”时，必须用布尔减法（-）挖出真正贯穿的通道，通道两端都要开口，不能只做表面凹槽或盲孔。
+- 悬臂长度超过 40 mm 时，增加加强筋或加厚结构，并在 features 中记录相关尺寸。
+- 所有可测尺寸都放在 script 开头逐行作顶层数值赋值，例如 bar_w = 40。后续建模只引用这些变量，不要重复写尺寸字面量。每个可调尺寸都必须有对应 params 项，key 只使用英文字母、数字和下划线且以字母或下划线开头，不能重复。参数默认值必须与 script 顶部赋值和 params.value 完全一致，value、min、max、step 都是有限数字，且 min ≤ value ≤ max、step > 0，单位只能是 mm 或 个。
+- 参数应按毫米建模，尊重用户给出的尺寸和孔径。除用户明确要求外，零件包围盒任何轴不得超过 260 mm，避免生成无关实体。
+- 先根据用户要求列出 features 特征表，再编写 script。features 必须是数组，每项包含 label、valueMm、axis，valueMm 为数字，axis 使用 X、Y 或 Z。完成 script 后逐条自检特征尺寸、方向、壁厚、间隙、圆角、洞穿状态和打印姿态，并确保 features 与实际几何一致。
+- 遵守服务端安全检查：不要定义 class 或 lambda，不要使用装饰器、反射、动态执行、文件访问、网络访问、异常逃逸或任何双下划线属性。不要调用 eval、exec、compile、open、getattr 等名字。
+- 只输出 JSON。script 字段必须是纯 Python 文本，不要包含 Markdown 代码块标记。`;
 
 function isObject(raw: unknown): raw is Record<string, unknown> {
   return raw !== null && typeof raw === "object" && !Array.isArray(raw);
@@ -34,13 +58,18 @@ function isNumber(raw: unknown): raw is number {
   return typeof raw === "number" && Number.isFinite(raw);
 }
 
-function parseModel(raw: unknown): CadModelInput {
+function parseModel(raw: unknown): ParsedCadModel {
   if (!isObject(raw)) throw new Error("响应必须是 JSON 对象。");
-  const { title, summary, params, scad } = raw;
-  if (typeof scad === "string") assertSafeCadSource(scad);
+  const { title, summary, params } = raw;
+  const engine = raw.engine === "scad" || typeof raw.scad === "string" ? "scad" : "b3d";
+  const source = engine === "b3d" ? raw.script : raw.scad;
+  if (typeof source === "string") {
+    if (engine === "b3d") assertSafeBuild123dSource(source);
+    else assertSafeCadSource(source);
+  }
   if (typeof title !== "string" || !title.trim() || typeof summary !== "string" || !summary.trim()
-    || typeof scad !== "string" || !scad.trim() || !Array.isArray(params) || !params.length) {
-    throw new Error("必须提供 title、summary、scad 和非空的 params。");
+    || typeof source !== "string" || !source.trim() || !Array.isArray(params) || !params.length) {
+    throw new Error("必须提供 title、summary、script/scad 和非空的 params。");
   }
   const keys = new Set<string>();
   const parameters: CadParameter[] = params.map((item: unknown) => {
@@ -58,8 +87,10 @@ function parseModel(raw: unknown): CadModelInput {
     return { key, label: label.trim(), value, min, max, step, unit: unit as CadParameter["unit"] };
   });
   const defaults = new Map<string, number>();
-  const assignment = new RegExp("^\\s*([\\w$]+)\\s*=\\s*(" + SCAD_NUMBER + ")\\s*;", "i");
-  let code = scadCode(scad);
+  const assignment = engine === "b3d"
+    ? new RegExp("^([a-z_][a-z0-9_]*)\\s*=\\s*(" + SCAD_NUMBER + ")\\s*(?:#.*)?$", "im")
+    : new RegExp("^\\s*([\\w$]+)\\s*=\\s*(" + SCAD_NUMBER + ")\\s*;", "i");
+  let code = engine === "b3d" ? source : scadCode(source);
   for (let match = assignment.exec(code); match; match = assignment.exec(code)) {
     const [, key, number] = match;
     if (keys.has(key) && defaults.has(key)) throw new Error("参数 " + key + " 在源码顶部重复赋值。");
@@ -80,7 +111,13 @@ function parseModel(raw: unknown): CadModelInput {
       depth += "([{".includes(token) ? 1 : -1;
     }
   }
-  return { title: title.trim(), summary: summary.trim(), params: parameters, scad };
+  const features = Array.isArray(raw.features) ? raw.features.filter((feature): feature is CadFeature => isObject(feature)
+    && typeof feature.label === "string" && isNumber(feature.valueMm)
+    && (feature.axis === "X" || feature.axis === "Y" || feature.axis === "Z")) : undefined;
+  return {
+    title: title.trim(), summary: summary.trim(), params: parameters,
+    engine, scad: engine === "scad" ? source : "", script: engine === "b3d" ? source : undefined, features,
+  };
 }
 
 async function generateCadSource(prompt: string): Promise<CadModelInput> {
@@ -150,9 +187,9 @@ function normalizeValues(params: CadParameter[], previous: CadValues, raw: unkno
 }
 
 function resultOf(meta: CadMeta): CadResult {
-  const { id, title, summary, prompt, params, scad, values, createdAt, size, triangles, volume, watertight, warnings, renderMs, renders } = meta;
+  const { id, title, summary, prompt, params, scad, script, engine, features, values, createdAt, size, triangles, volume, watertight, warnings, renderMs, renders } = meta;
   return {
-    id, title, summary, prompt, params, scad, values, createdAt, size, triangles, volume, watertight, warnings, renderMs,
+    id, title, summary, prompt, params, scad: scad ?? "", script, engine: engine ?? (script ? "b3d" : "scad"), features, values, createdAt, size, triangles, volume, watertight, warnings, renderMs,
     renderId: renders[0].id,
     stlUrl: "/api/cad/" + id + "/stl",
   };
@@ -167,15 +204,28 @@ export async function createCadModel(prompt: string, model: CadModelInput, rawVa
   const defaults = Object.fromEntries(input.params.map(({ key, value }) => [key, value]));
   const values = rawValues === undefined ? defaults : normalizeValues(input.params, defaults, rawValues);
   const id = "cad_" + crypto.randomUUID();
-  const { stl, ...report } = await renderCadSource(input.scad, values);
-  const render = renderRecord(values, report.renderMs);
-  const meta: CadMeta = { ...input, ...report, id, prompt, createdAt: render.at, values, renders: [render] };
+  let stl: Buffer;
+  let normalized: Omit<CadMeta, "id" | "prompt" | "createdAt" | "values" | "renders" | "title" | "summary" | "params" | "scad" | "script" | "engine" | "features">;
+  let renderedStep: Buffer | undefined;
+  if (input.engine === "b3d") {
+    const result = await renderBuild123d(input.script!, values);
+    stl = result.stl;
+    renderedStep = result.step;
+    normalized = { size: result.size, triangles: result.triangles, volume: result.volumeCm3, watertight: result.volumeCm3 !== null, warnings: [], renderMs: result.execMs };
+  } else {
+    const result = await renderCadSource(input.scad!, values);
+    stl = result.stl;
+    normalized = { size: result.size, triangles: result.triangles, volume: result.volume, watertight: result.watertight, warnings: result.warnings, renderMs: result.renderMs };
+  }
+  const render = renderRecord(values, normalized.renderMs);
+  const meta: CadMeta = { ...input, ...normalized, id, prompt, createdAt: render.at, values, renders: [render] };
 
   fs.mkdirSync(CAD_DIR, { recursive: true });
   const staging = fs.mkdtempSync(path.join(CAD_DIR, ".cad-"));
   try {
     fs.writeFileSync(path.join(staging, "meta.json"), JSON.stringify(meta, null, 2));
     fs.writeFileSync(path.join(staging, "model.stl"), stl);
+    if (renderedStep) fs.writeFileSync(path.join(staging, "model.step"), renderedStep);
     fs.renameSync(staging, path.join(CAD_DIR, id));
   } finally {
     fs.rmSync(staging, { recursive: true, force: true });
@@ -190,7 +240,13 @@ export async function generateCadModel(prompt: string): Promise<CadResult> {
 function readMeta(id: string): CadMeta {
   if (!CAD_ID.test(id)) throw new CadError("零件不存在。", 404, "not_found");
   try {
-    return JSON.parse(fs.readFileSync(path.join(CAD_DIR, id, "meta.json"), "utf8")) as CadMeta;
+    const meta = JSON.parse(fs.readFileSync(path.join(CAD_DIR, id, "meta.json"), "utf8")) as Partial<CadMeta>;
+    return {
+      ...meta,
+      engine: meta.engine ?? "scad",
+      scad: meta.scad ?? "",
+      renders: meta.renders ?? [],
+    } as CadMeta;
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") throw new CadError("零件不存在。", 404, "not_found");
     throw err;
@@ -250,9 +306,19 @@ async function withCadModel<T>(id: string, action: (meta: CadMeta) => Promise<T>
 }
 
 async function renderAndSave(meta: CadMeta, values: CadValues) {
-  const { stl, ...report } = await renderCadSource(meta.scad, values);
+  let stl: Buffer;
+  let report: Pick<CadMeta, "size" | "triangles" | "volume" | "watertight" | "warnings" | "renderMs">;
+  if (meta.engine === "b3d") {
+    const result = await renderBuild123d(meta.script!, values);
+    stl = result.stl;
+    report = { size: result.size, triangles: result.triangles, volume: result.volumeCm3, watertight: result.volumeCm3 !== null, warnings: [], renderMs: result.execMs };
+  } else {
+    const result = await renderCadSource(meta.scad ?? "", values);
+    stl = result.stl;
+    report = { size: result.size, triangles: result.triangles, volume: result.volume, watertight: result.watertight, warnings: result.warnings, renderMs: result.renderMs };
+  }
   const render = renderRecord(values, report.renderMs);
-  const next = { ...meta, ...report, values, renders: [render, ...meta.renders].slice(0, MAX_RENDERS) };
+  const next: CadMeta = { ...meta, ...report, values, renders: [render, ...meta.renders].slice(0, MAX_RENDERS) };
   saveRender(meta, next, stl);
   return { meta: next, stl };
 }

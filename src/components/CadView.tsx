@@ -259,7 +259,7 @@ function CadPart({ initial, settings, generating, onRetry, onRendered }: {
 
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(result.scad);
+      await navigator.clipboard.writeText(result.script ?? result.scad);
       setCopyMessage("已复制");
     } catch {
       setCopyMessage("复制失败，请选中源码复制");
@@ -318,12 +318,12 @@ function CadPart({ initial, settings, generating, onRetry, onRendered }: {
             ))}
           </div>
           <details className="cad-source">
-            <summary>OpenSCAD 源码</summary>
+            <summary>{result.engine === "b3d" ? "build123d Python 源码" : "OpenSCAD 源码"}</summary>
             <div className="cad-source-actions">
               <button type="button" className="btn btn-sm" onClick={() => void copy()}>复制源码</button>
               {copyMessage && <span className="small muted" role="status">{copyMessage}</span>}
             </div>
-            <pre><code>{result.scad}</code></pre>
+            <pre><code>{result.script ?? result.scad}</code></pre>
           </details>
         </section>
       </div>
