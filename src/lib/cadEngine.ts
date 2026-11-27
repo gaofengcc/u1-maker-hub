@@ -13,6 +13,7 @@ export type EngineResult = {
   volumeCm3: number | null;
   step?: Buffer;
   execMs: number;
+  warnings: string[];
 };
 
 type WorkerResponse = {
@@ -26,6 +27,7 @@ type WorkerResponse = {
   execMs?: number;
   error?: string;
   kind?: string;
+  warnings?: string[];
 };
 
 function unavailable(): CadError {
@@ -128,6 +130,7 @@ export async function renderBuild123d(
       size,
       triangles,
       volumeCm3: response.volumeCm3 ?? null,
+      warnings: response.warnings ?? [],
       step,
       execMs,
     };

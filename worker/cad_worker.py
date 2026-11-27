@@ -83,8 +83,12 @@ def check_ast(source: str) -> None:
             if isinstance(node, ast.ImportFrom) and node.module == "math" and node.level == 0:
                 continue
             raise SandboxError("沙箱拒绝导入非 math 模块")
+        if isinstance(node, ast.Name) and node.id.startswith(("import_", "export_")):
+            raise SandboxError(f"沙箱拒绝文件读写函数：{node.id}")
         if isinstance(node, ast.Name) and node.id in FORBIDDEN_NAMES:
             raise SandboxError(f"沙箱拒绝使用危险名称：{node.id}")
+        if isinstance(node, ast.Attribute) and node.attr.startswith(("import_", "export_")):
+            raise SandboxError(f"沙箱拒绝文件读写方法：{node.attr}")
         if isinstance(node, ast.Attribute) and node.attr.startswith("__"):
             raise SandboxError(f"沙箱拒绝访问双下划线属性：{node.attr}")
         if isinstance(node, ast.ClassDef):
@@ -178,7 +182,12 @@ def _child_main(source: str, values: dict[str, Any], stl_path: str, step_path: s
         work_dir = tempfile.mkdtemp(prefix="cad-task-")
         os.chdir(work_dir)
         script, defaults = prepare_script(source, values)
-        namespace = {name: getattr(build123d, name) for name in build123d.__all__}
+        namespace = {
+            name: getattr(build123d, name)
+            for name in build123d.__all__
+            # import_*/export_* 会读写任意路径，绝不注入给脚本
+            if not name.startswith(("import_", "export_"))
+        }
         namespace.update(defaults)
         namespace["__builtins__"] = {**SAFE_BUILTINS, "__import__": _safe_import}
         exec(compile(script, "<cad-script>", "exec"), namespace, namespace)
@@ -301,6 +310,7 @@ def serve() -> None:
         server.listen(16)
         while True:
             conn, _ = server.accept()
+            conn.settimeout(120)
             with conn:
                 buffer = b""
                 while True:
