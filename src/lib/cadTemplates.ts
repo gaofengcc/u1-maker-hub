@@ -6,7 +6,7 @@ export type CadTemplate = {
   summary: string;
   tags: string[];
   params: CadParameter[];
-  scad: string;
+  script: string;
 };
 
 const lBracketParams: CadParameter[] = [
@@ -81,42 +81,25 @@ export const CAD_TEMPLATES: CadTemplate[] = [
     summary: "用于直角连接和加固的参数化角码。",
     tags: ["角码", "支架"],
     params: lBracketParams,
-    scad: `longArm = 60;
-shortArm = 40;
-bracketWidth = 20;
-wallThickness = 4;
-screwHoleDiameter = 4.5;
-holeEdgeDistance = 10;
-holesPerArm = 1;
-$fn = 32;
+    script: `longArm = 60
+shortArm = 40
+bracketWidth = 20
+wallThickness = 4
+screwHoleDiameter = 4.5
+holeEdgeDistance = 10
+holesPerArm = 1
 
-module long_arm_holes() {
-  for (x = holesPerArm > 1
-    ? [holeEdgeDistance, longArm - holeEdgeDistance]
-    : [longArm / 2]) {
-    translate([x, bracketWidth / 2, wallThickness / 2])
-      cylinder(d = screwHoleDiameter, h = wallThickness + 2, center = true);
-  }
-}
-
-module short_arm_holes() {
-  for (z = holesPerArm > 1
-    ? [holeEdgeDistance, shortArm - holeEdgeDistance]
-    : [shortArm / 2]) {
-    translate([wallThickness / 2, bracketWidth / 2, z])
-      rotate([0, 90, 0])
-        cylinder(d = screwHoleDiameter, h = wallThickness + 2, center = true);
-  }
-}
-
-difference() {
-  union() {
-    cube([longArm, bracketWidth, wallThickness]);
-    cube([wallThickness, bracketWidth, shortArm]);
-  }
-  long_arm_holes();
-  short_arm_holes();
-}
+part = Box(longArm, bracketWidth, wallThickness, align=(Align.MIN, Align.MIN, Align.MIN)) + Box(wallThickness, bracketWidth, shortArm, align=(Align.MIN, Align.MIN, Align.MIN))
+long_positions = [longArm / 2] if holesPerArm < 2 else [holeEdgeDistance, longArm - holeEdgeDistance]
+for x in long_positions:
+    part = part - (Pos(x, bracketWidth / 2, wallThickness / 2) * Cylinder(screwHoleDiameter / 2, wallThickness + 2, align=(Align.CENTER, Align.CENTER, Align.CENTER)))
+short_positions = [shortArm / 2] if holesPerArm < 2 else [holeEdgeDistance, shortArm - holeEdgeDistance]
+for z in short_positions:
+    part = part - (Pos(wallThickness / 2, bracketWidth / 2, z) * Rot(Y=90) * Cylinder(screwHoleDiameter / 2, wallThickness + 2, align=(Align.CENTER, Align.CENTER, Align.CENTER)))
+try:
+    part = fillet(part.edges().filter_by(Axis.Z), radius=min(wallThickness / 3, 0.5))
+except:
+    pass
 `,
   },
   {
@@ -125,31 +108,22 @@ difference() {
     summary: "将线缆固定在底座上的 U 型夹。",
     tags: ["线缆", "固定夹"],
     params: uClampParams,
-    scad: `cableOuterDiameter = 8;
-wallThickness = 3;
-clampWidth = 20;
-baseLength = 30;
-baseThickness = 4;
-screwHoleDiameter = 4.5;
-$fn = 32;
+    script: `cableOuterDiameter = 8
+wallThickness = 3
+clampWidth = 20
+baseLength = 30
+baseThickness = 4
+screwHoleDiameter = 4.5
 
-module base_holes() {
-  for (x = [baseLength / 4, baseLength * 3 / 4]) {
-    translate([x, clampWidth / 2, baseThickness / 2])
-      cylinder(d = screwHoleDiameter, h = baseThickness + 2, center = true);
-  }
-}
-
-difference() {
-  union() {
-    cube([baseLength, clampWidth, baseThickness]);
-    translate([0, 0, baseThickness])
-      cube([baseLength, wallThickness, cableOuterDiameter + wallThickness]);
-    translate([0, clampWidth - wallThickness, baseThickness])
-      cube([baseLength, wallThickness, cableOuterDiameter + wallThickness]);
-  }
-  base_holes();
-}
+part = Box(baseLength, clampWidth, baseThickness, align=(Align.MIN, Align.MIN, Align.MIN))
+part = part + (Pos(0, 0, baseThickness) * Box(baseLength, wallThickness, cableOuterDiameter + wallThickness, align=(Align.MIN, Align.MIN, Align.MIN)))
+part = part + (Pos(0, clampWidth - wallThickness, baseThickness) * Box(baseLength, wallThickness, cableOuterDiameter + wallThickness, align=(Align.MIN, Align.MIN, Align.MIN)))
+for x in [baseLength / 4, baseLength * 3 / 4]:
+    part = part - (Pos(x, clampWidth / 2, baseThickness / 2) * Cylinder(screwHoleDiameter / 2, baseThickness + 2, align=(Align.CENTER, Align.CENTER, Align.CENTER)))
+try:
+    part = fillet(part.edges().filter_by(Axis.Z), radius=min(wallThickness / 3, 0.5))
+except:
+    pass
 `,
   },
   {
@@ -158,23 +132,20 @@ difference() {
     summary: "用于容纳径向轴承的立式圆柱座。",
     tags: ["轴承", "座体"],
     params: bearingBlockParams,
-    scad: `innerDiameter = 22;
-outerDiameter = 40;
-height = 12;
-screwHoleDiameter = 4.5;
-holeCenterDistance = 30;
-$fn = 32;
+    script: `innerDiameter = 22
+outerDiameter = 40
+height = 12
+screwHoleDiameter = 4.5
+holeCenterDistance = 30
 
-difference() {
-  cylinder(d = outerDiameter, h = height);
-  translate([0, 0, -1])
-    cylinder(d = innerDiameter, h = height + 2);
-  for (y = [-holeCenterDistance / 2, holeCenterDistance / 2]) {
-    translate([-outerDiameter, y, height / 2])
-      rotate([0, 90, 0])
-        cylinder(d = screwHoleDiameter, h = outerDiameter * 2);
-  }
-}
+part = Cylinder(outerDiameter / 2, height, align=(Align.CENTER, Align.CENTER, Align.MIN))
+part = part - Cylinder(innerDiameter / 2, height + 2, align=(Align.CENTER, Align.CENTER, Align.MIN))
+for y in [-holeCenterDistance / 2, holeCenterDistance / 2]:
+    part = part - (Pos(0, y, height / 2) * Rot(Y=90) * Cylinder(screwHoleDiameter / 2, outerDiameter * 2, align=(Align.CENTER, Align.CENTER, Align.CENTER)))
+try:
+    part = fillet(part.edges().filter_by(Axis.Z), radius=min((outerDiameter - innerDiameter) / 6, 0.5))
+except:
+    pass
 `,
   },
   {
@@ -183,32 +154,22 @@ difference() {
     summary: "夹在桌面边缘并整理线缆的 C 型夹。",
     tags: ["桌面", "线缆"],
     params: deskClampParams,
-    scad: `deskThickness = 20;
-cableOuterDiameter = 8;
-clampDepth = 30;
-screwHoleDiameter = 4.5;
-$fn = 32;
+    script: `deskThickness = 20
+cableOuterDiameter = 8
+clampDepth = 30
+screwHoleDiameter = 4.5
 
-// 夹体宽度为线缆外径加两侧 4 mm 导向壁，夹体总高为桌板厚度加 8 mm。
-deskClampWidth = cableOuterDiameter + 8;
-deskClampHeight = deskThickness + 8;
-wall = 4;
-
-module screw_hole() {
-  translate([deskClampWidth / 2, clampDepth - wall * 1.5, wall / 2])
-    cylinder(d = screwHoleDiameter, h = wall + 2, center = true);
-}
-
-difference() {
-  union() {
-    cube([deskClampWidth, clampDepth, wall]);
-    translate([0, 0, deskClampHeight - wall])
-      cube([deskClampWidth, clampDepth, wall]);
-    translate([0, clampDepth - wall, 0])
-      cube([deskClampWidth, wall, deskClampHeight]);
-  }
-  screw_hole();
-}
+deskClampWidth = cableOuterDiameter + 8
+deskClampHeight = deskThickness + 8
+wall = 4
+part = Box(deskClampWidth, clampDepth, wall, align=(Align.MIN, Align.MIN, Align.MIN))
+part = part + (Pos(0, 0, deskClampHeight - wall) * Box(deskClampWidth, clampDepth, wall, align=(Align.MIN, Align.MIN, Align.MIN)))
+part = part + (Pos(0, clampDepth - wall, 0) * Box(deskClampWidth, wall, deskClampHeight, align=(Align.MIN, Align.MIN, Align.MIN)))
+part = part - (Pos(deskClampWidth / 2, clampDepth - wall * 1.5, wall / 2) * Cylinder(screwHoleDiameter / 2, wall + 2, align=(Align.CENTER, Align.CENTER, Align.CENTER)))
+try:
+    part = fillet(part.edges().filter_by(Axis.Z), radius=min(wall / 3, 0.5))
+except:
+    pass
 `,
   },
   {
@@ -217,30 +178,26 @@ difference() {
     summary: "带规则孔阵列的通用设备安装板。",
     tags: ["安装板", "孔阵列"],
     params: mountPlateParams,
-    scad: `plateLength = 80;
-plateWidth = 50;
-plateThickness = 4;
-holeDiameter = 4.5;
-holeSpacing = 25;
-holeColumns = 3;
-holeRows = 2;
-$fn = 32;
+    script: `plateLength = 80
+plateWidth = 50
+plateThickness = 4
+holeDiameter = 4.5
+holeSpacing = 25
+holeColumns = 3
+holeRows = 2
 
-module mounting_holes() {
-  for (ix = [0 : holeColumns - 1]) {
-    for (iy = [0 : holeRows - 1]) {
-      x = (plateLength - (holeColumns - 1) * holeSpacing) / 2 + ix * holeSpacing;
-      y = (plateWidth - (holeRows - 1) * holeSpacing) / 2 + iy * holeSpacing;
-      translate([x, y, plateThickness / 2])
-        cylinder(d = holeDiameter, h = plateThickness + 2, center = true);
-    }
-  }
-}
-
-difference() {
-  cube([plateLength, plateWidth, plateThickness]);
-  mounting_holes();
-}
+base = Box(plateLength, plateWidth, plateThickness, align=(Align.CENTER, Align.CENTER, Align.MIN))
+try:
+    base = fillet(base.edges().filter_by(Axis.Z), radius=plateThickness / 4)
+except:
+    pass
+part = base
+for ix in range(int(holeColumns)):
+    x = -(holeColumns - 1) * holeSpacing / 2 + ix * holeSpacing
+    for iy in range(int(holeRows)):
+        y = -(holeRows - 1) * holeSpacing / 2 + iy * holeSpacing
+        cutter = Pos(x, y, -1) * Cylinder(holeDiameter / 2, plateThickness + 2, align=(Align.CENTER, Align.CENTER, Align.MIN))
+        part = part - cutter
 `,
   },
   {
@@ -249,16 +206,16 @@ difference() {
     summary: "保持两块板间距并提供螺钉通孔的圆柱隔离柱。",
     tags: ["隔离柱", "支撑"],
     params: standoffParams,
-    scad: `outerDiameter = 12;
-innerDiameter = 5;
-height = 20;
-$fn = 32;
+    script: `outerDiameter = 12
+innerDiameter = 5
+height = 20
 
-difference() {
-  cylinder(d = outerDiameter, h = height);
-  translate([0, 0, -1])
-    cylinder(d = innerDiameter, h = height + 2);
-}
+outer = Cylinder(outerDiameter / 2, height, align=(Align.CENTER, Align.CENTER, Align.MIN))
+try:
+    outer = fillet(outer.edges().filter_by(Axis.Z), radius=outerDiameter / 12)
+except:
+    pass
+part = outer - (Pos(0, 0, -1) * Cylinder(innerDiameter / 2, height + 2, align=(Align.CENTER, Align.CENTER, Align.MIN)))
 `,
   },
   {
@@ -267,91 +224,50 @@ difference() {
     summary: "侧向洞穿夹住 16×40 铝条，悬臂托住 100×160 箱底，带加强筋与锁紧螺孔。",
     tags: ["支架", "悬臂", "耗材箱", "铝型材"],
     params: spoolShelfParams,
-    scad: `// 耗材箱悬臂支架：一侧洞穿夹住 16×40 铝条，另一侧悬臂托 100×160 箱底
-// 坐标系：铝条沿 X 方向延伸，截面 Y(宽) × Z(厚)；铝条底面在 z=0
-bar_w = 40;        // 铝条宽
-bar_t = 16;        // 铝条厚
-clr = 0.4;         // 单边配合间隙
-tunnel_len = 26;   // 沿铝条方向的包裹长度
-wall = 5;          // 夹壁厚
-shelf_len = 160;   // 托板长（沿铝条方向）
-shelf_w = 100;     // 托板宽（向外悬出）
-plate_t = 5;       // 托板厚
-lip_h = 8;         // 挡边高
-lip_t = 4;         // 挡边厚
-rib_len = 30;      // 加强筋长度
-rib_drop = 22;     // 加强筋下探
-rib_t = 4;         // 加强筋厚度
-screw_d = 5.5;     // 锁紧螺丝孔（M5 通孔）
-$fn = 48;
+    script: `bar_w = 40
+bar_t = 16
+clr = 0.4
+tunnel_len = 26
+wall = 5
+shelf_len = 160
+shelf_w = 100
+plate_t = 5
+lip_h = 8
+rib_len = 30
+rib_drop = 22
+screw_d = 5.5
+shelf_span = shelf_w + bar_w - 40
 
-sleeve_y0 = -wall;
-sleeve_y1 = bar_w + clr + wall;
-sleeve_z0 = -wall;
-sleeve_z1 = bar_t + clr + wall;
+sleeve_y0 = -wall
+sleeve_y1 = bar_w + clr + wall
+sleeve_z0 = 0
+sleeve_z1 = bar_t + clr + wall + wall
+lip_t = plate_t - 1
+rib_t = plate_t - 1
 
-module sleeve() {
-    difference() {
-        translate([-tunnel_len / 2, sleeve_y0, sleeve_z0])
-            cube([tunnel_len, sleeve_y1 - sleeve_y0, sleeve_z1 - sleeve_z0]);
-        // 洞穿通道：铝条从这里穿过，内腔 (bar_w+clr) × (bar_t+clr)
-        translate([-tunnel_len / 2 - 1, 0, 0])
-            cube([tunnel_len + 2, bar_w + clr, bar_t + clr]);
-        // 底部锁紧螺丝孔，从下往上顶住铝条
-        translate([0, bar_w / 2, sleeve_z0 - 1])
-            cylinder(h = wall + 2, d = screw_d);
-    }
-}
+sleeve = Pos(-tunnel_len / 2, sleeve_y0, sleeve_z0) * Box(tunnel_len, sleeve_y1 - sleeve_y0, sleeve_z1 - sleeve_z0, align=(Align.MIN, Align.MIN, Align.MIN))
+channel = Pos(-tunnel_len / 2 - 1, 0, wall) * Box(tunnel_len + 2, bar_w + clr, bar_t + clr, align=(Align.MIN, Align.MIN, Align.MIN))
+lock_hole = Pos(0, bar_w / 2, sleeve_z0 - 1) * Cylinder(screw_d / 2, wall + 2, align=(Align.CENTER, Align.CENTER, Align.MIN))
+sleeve = sleeve - channel - lock_hole
 
-module shelf() {
-    // 托板（下沉 1mm 与夹子重叠，保证是单一实体）
-    translate([-shelf_len / 2, sleeve_y0, sleeve_z1 - 1])
-        cube([shelf_len, shelf_w, plate_t + 1]);
-    // 三边挡边（靠铝条那侧不挡，方便放箱）
-    translate([-shelf_len / 2, sleeve_y0, sleeve_z1 + plate_t - 1])
-        cube([lip_t, shelf_w, lip_h + 1]);
-    translate([shelf_len / 2 - lip_t, sleeve_y0, sleeve_z1 + plate_t - 1])
-        cube([lip_t, shelf_w, lip_h + 1]);
-    translate([-shelf_len / 2, sleeve_y0 + shelf_w - lip_t, sleeve_z1 + plate_t - 1])
-        cube([shelf_len, lip_t, lip_h + 1]);
-}
+shelf_plate = Pos(-shelf_len / 2, sleeve_y0, sleeve_z1 - 1) * Box(shelf_len, shelf_span, plate_t + 1, align=(Align.MIN, Align.MIN, Align.MIN))
+left_lip = Pos(-shelf_len / 2, sleeve_y0, sleeve_z1 + plate_t - 1) * Box(lip_t, shelf_span, lip_h + 1, align=(Align.MIN, Align.MIN, Align.MIN))
+right_lip = Pos(shelf_len / 2 - lip_t, sleeve_y0, sleeve_z1 + plate_t - 1) * Box(lip_t, shelf_span, lip_h + 1, align=(Align.MIN, Align.MIN, Align.MIN))
+back_lip = Pos(-shelf_len / 2, sleeve_y0 + shelf_span - lip_t, sleeve_z1 + plate_t - 1) * Box(shelf_len, lip_t, lip_h + 1, align=(Align.MIN, Align.MIN, Align.MIN))
 
-module rib(nx) {
-    // 直角三角加强筋：把悬臂弯矩传回夹持段
-    y0 = sleeve_y1 - 2;
-    z0 = sleeve_z1 - 0.5;
-    translate([nx, 0, 0])
-        polyhedron(
-            points = [
-                [-rib_t / 2, y0, z0],
-                [-rib_t / 2, y0 + rib_len, z0],
-                [-rib_t / 2, y0, z0 - rib_drop],
-                [rib_t / 2, y0, z0],
-                [rib_t / 2, y0 + rib_len, z0],
-                [rib_t / 2, y0, z0 - rib_drop],
-            ],
-            faces = [
-                [0, 2, 1],
-                [3, 4, 5],
-                [0, 1, 4, 3],
-                [1, 2, 5, 4],
-                [2, 0, 3, 5],
-            ],
-            convexity = 4
-        );
-}
+rib_face = make_face(Polygon((0, 0), (rib_drop, 0), (0, rib_len)))
+rib_shape = extrude(rib_face, amount=rib_t)
+rib_y0 = sleeve_y1 - (plate_t - 3)
+rib_z0 = sleeve_z1 - (clr + 0.1)
+rib_left = Pos(-tunnel_len + tunnel_len - rib_t / 2 - (tunnel_len - 16), rib_y0, rib_z0) * Rot(0, 90, 0) * rib_shape
+rib_right = Pos(rib_t / 2 + (tunnel_len - 16), rib_y0, rib_z0) * Rot(0, 90, 0) * rib_shape
 
-module spool_shelf() {
-    union() {
-        sleeve();
-        shelf();
-        rib(10);
-        rib(-10);
-    }
-}
-
-test_mode = 0;   // 干涉测试时用 -D test_mode=1 关掉顶层调用
-if (test_mode == 0) spool_shelf();`,
+part = sleeve + shelf_plate + left_lip + right_lip + back_lip + rib_left + rib_right
+try:
+    part = fillet(part.edges().filter_by(Axis.Z), radius=min(wall / 3, 1.0))
+except:
+    pass
+`,
   },
 ];
 

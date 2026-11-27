@@ -18,7 +18,7 @@ export async function POST(request: Request) {
       title: template.name,
       summary: template.summary,
       params: template.params,
-      scad: template.scad,
+      script: template.script,
     };
     return Response.json(await createCadModel(`内置模板：${template.name}`, input, body.values), { status: 201 });
   } catch (err) {

@@ -5,7 +5,7 @@ import { cadErrorResponse } from "@/lib/cadHttp.ts";
 export async function GET() {
   await connection();
   try {
-    return Response.json(CAD_TEMPLATES.map(({ scad: _scad, ...template }) => template), {
+    return Response.json(CAD_TEMPLATES, {
       headers: { "Cache-Control": "public, max-age=3600" },
     });
   } catch (err) {
