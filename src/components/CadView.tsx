@@ -294,6 +294,33 @@ function CadPart({ initial, settings, generating, onRetry, onRendered }: {
             <span>水密 <strong>{result.watertight ? "是" : "否"}</strong></span>
           </div>
           {result.warnings.length > 0 && <div className="notice">{result.warnings.join("；")}</div>}
+          {(() => {
+            // 只有"与整体尺寸吻合"或"超出整体（必然错误）"才值得展示；
+            // 壁厚/孔径这类内部特征比包围盒小是正常的，列出来只会是噪音。
+            const rows = (result.dimensionChecks ?? []).filter((check) => check.kind !== "fits");
+            if (rows.length === 0) return null;
+            const bad = rows.filter((check) => !check.ok).length;
+            return (
+              <div className="cad-checks">
+                <h2>尺寸核对 {bad > 0 ? `· ${bad} 项异常` : "· 通过"}</h2>
+                <table>
+                  <thead>
+                    <tr><th>特征</th><th>声明</th><th>实测包围盒</th><th>判定</th></tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((check) => (
+                      <tr key={check.label + check.axis} className={check.ok ? undefined : "cad-check-bad"}>
+                        <td>{check.label}</td>
+                        <td>{Number(check.declared.toFixed(2))} mm</td>
+                        <td>{check.measured.toFixed(1)} mm <em className="small muted">({check.axis})</em></td>
+                        <td>{check.ok ? "符合" : "超出整体"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })()}
           <div className="cad-params">
             <h2>参数</h2>
             {result.params.map((param) => (
@@ -333,6 +360,9 @@ function CadPart({ initial, settings, generating, onRetry, onRendered }: {
 
       <section className="panel mobile-sticky-actions cad-actions" aria-label="零件操作">
         <a className="btn" href={stlUrl} download><DownloadIcon size={17} />下载 STL</a>
+        {result.stepUrl && (
+          <a className="btn" href={result.stepUrl} download><DownloadIcon size={17} />下载 STEP</a>
+        )}
         <button type="button" className="btn" onClick={() => void slice(false)} disabled={sliceDisabled}><LayersIcon size={17} />切片</button>
         <button type="button" className="btn btn-primary" onClick={() => void slice(true)} disabled={sliceDisabled || !settings.printerConfigured}><SendIcon size={17} />切片并发送</button>
       </section>

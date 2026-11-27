@@ -1889,3 +1889,44 @@ thead th {
     min-width: 0;
   }
 }
+
+.cad-checks h2 {
+  font-size: 0.95rem;
+  margin: 14px 0 8px;
+}
+
+.cad-checks table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.cad-checks th,
+.cad-checks td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line, rgba(0, 0, 0, 0.08));
+  white-space: nowrap;
+}
+
+.cad-checks th {
+  font-weight: 600;
+  color: var(--muted, #666);
+}
+
+.cad-checks tr.cad-check-bad td {
+  color: #b3261e;
+  font-weight: 600;
+}
+
+@media (max-width: 560px) {
+  .cad-checks table {
+    font-size: 0.8rem;
+  }
+
+  .cad-checks th,
+  .cad-checks td {
+    padding: 5px 4px;
+    white-space: normal;
+  }
+}

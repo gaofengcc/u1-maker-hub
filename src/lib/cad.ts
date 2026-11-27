@@ -4,7 +4,7 @@ import path from "node:path";
 import { aiConfig } from "./aiHints.ts";
 import { assertSafeCadSource, CadError, CAD_KEY, renderCadSource, scadCode, SCAD_NUMBER } from "./cadRender.ts";
 import { assertSafeBuild123dSource, renderBuild123d } from "./cadEngine.ts";
-import type { CadParameter, CadResult, CadValues } from "./cadTypes.ts";
+import type { CadDimensionCheck, CadParameter, CadResult, CadValues } from "./cadTypes.ts";
 import { DATA_DIR } from "./store.ts";
 
 export const CAD_DIR = path.join(DATA_DIR, "cad");
@@ -200,12 +200,40 @@ function normalizeValues(params: CadParameter[], previous: CadValues, raw: unkno
   }));
 }
 
+function dimensionChecksFor(
+  features: CadResult["features"],
+  size: [number, number, number],
+): CadDimensionCheck[] {
+  const axisIndex = { X: 0, Y: 1, Z: 2 } as const;
+  const checks: CadDimensionCheck[] = [];
+  for (const feature of features ?? []) {
+    const index = axisIndex[feature.axis];
+    if (index === undefined || !Number.isFinite(feature.valueMm)) continue;
+    const measured = size[index];
+    if (!Number.isFinite(measured) || measured <= 0) continue;
+    const declared = feature.valueMm;
+    const tolerance = Math.max(0.5, measured * 0.02);
+    if (declared > measured + tolerance) {
+      // 声明的尺寸比整体包围盒还大，几何上不可能，一定是模型或标注错了。
+      checks.push({ label: feature.label, axis: feature.axis, declared, measured, ok: false, kind: "exceeds" });
+    } else if (Math.abs(declared - measured) <= tolerance) {
+      checks.push({ label: feature.label, axis: feature.axis, declared, measured, ok: true, kind: "overall" });
+    } else {
+      checks.push({ label: feature.label, axis: feature.axis, declared, measured, ok: true, kind: "fits" });
+    }
+  }
+  return checks;
+}
+
 function resultOf(meta: CadMeta): CadResult {
   const { id, title, summary, prompt, params, scad, script, engine, features, values, createdAt, size, triangles, volume, watertight, warnings, renderMs, renders } = meta;
+  const checks = dimensionChecksFor(features, size);
   return {
     id, title, summary, prompt, params, scad: scad ?? "", script, engine: engine ?? (script ? "b3d" : "scad"), features, values, createdAt, size, triangles, volume, watertight, warnings, renderMs,
     renderId: renders[0].id,
     stlUrl: "/api/cad/" + id + "/stl",
+    dimensionChecks: checks,
+    stepUrl: engine === "b3d" || script ? "/api/cad/" + id + "/step" : undefined,
   };
 }
 
@@ -350,6 +378,19 @@ async function renderAndSave(meta: CadMeta, values: CadValues) {
   const next: CadMeta = { ...meta, ...report, values, renders: [render, ...meta.renders].slice(0, MAX_RENDERS) };
   saveRender(meta, next, stl);
   return { meta: next, stl };
+}
+
+/** 按当前参数重新渲染并导出 STEP。旧 OpenSCAD 模型没有 STEP。 */
+export async function exportCadStep(id: string): Promise<Buffer> {
+  return withCadModel(id, async (meta) => {
+    const engine = meta.engine ?? (meta.script ? "b3d" : "scad");
+    if (engine !== "b3d" || !meta.script) {
+      throw new CadError("旧版 OpenSCAD 模型没有 STEP 文件，重新生成一次即可获得。", 409, "step_unsupported");
+    }
+    const result = await renderBuild123d(meta.script, meta.values, true);
+    if (!result.step) throw new CadError("STEP 导出失败。", 502, "step_failed");
+    return result.step;
+  });
 }
 
 export async function rerenderCadModel(id: string, raw: unknown): Promise<CadResult> {
