@@ -4,7 +4,7 @@ import path from "node:path";
 import { aiConfig } from "./aiHints.ts";
 import { assertSafeCadSource, CadError, CAD_KEY, renderCadSource, scadCode, SCAD_NUMBER } from "./cadRender.ts";
 import { assertSafeBuild123dSource, renderBuild123d } from "./cadEngine.ts";
-import type { CadDimensionCheck, CadParameter, CadResult, CadValues } from "./cadTypes.ts";
+import type { CadDimensionCheck, CadMessage, CadParameter, CadResult, CadValues } from "./cadTypes.ts";
 import { DATA_DIR } from "./store.ts";
 
 export const CAD_DIR = path.join(DATA_DIR, "cad");
@@ -12,7 +12,7 @@ const MAX_RENDERS = 5;
 const CAD_ID = /^cad_[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const pending = ((globalThis as { __cadRenders?: Map<string, Promise<unknown>> }).__cadRenders ??= new Map());
 
-type CadModelInput = Pick<CadResult, "title" | "summary" | "params"> & {
+export type CadModelInput = Pick<CadResult, "title" | "summary" | "params"> & {
   scad?: string;
   script?: string;
   engine?: "b3d" | "scad";
@@ -32,7 +32,7 @@ type CadMeta = Omit<CadResult, "stlUrl" | "renderId" | "scad" | "script" | "engi
 };
 export type CadFeature = { label: string; valueMm: number; axis: "X" | "Y" | "Z" };
 
-const CAD_PROMPT = String.raw`你是机械零件建模工程师。根据用户的中文尺寸描述生成可直接由 build123d 0.13 执行的参数化 Python。只返回以下结构的合法 JSON，不要 Markdown 围栏、解释文字或 JSON 以外的内容。
+export const CAD_PROMPT = String.raw`你是机械零件建模工程师。根据用户的中文尺寸描述生成可直接由 build123d 0.13 执行的参数化 Python。只返回以下结构的合法 JSON，不要 Markdown 围栏、解释文字或 JSON 以外的内容。
 {"title":"零件标题","summary":"一句话说明用途","params":[{"key":"bar_w","label":"宽度","value":40,"min":5,"max":200,"step":1,"unit":"mm"},{"key":"bar_d","label":"深度","value":20,"min":5,"max":200,"step":1,"unit":"mm"},{"key":"bar_h","label":"高度","value":10,"min":1,"max":200,"step":1,"unit":"mm"}],"features":[{"label":"宽度","valueMm":40,"axis":"X"},{"label":"深度","valueMm":20,"axis":"Y"},{"label":"高度","valueMm":10,"axis":"Z"}],"script":"bar_w = 40\nbar_d = 20\nbar_h = 10\npart = Box(bar_w, bar_d, bar_h, align=(Align.CENTER, Align.CENTER, Align.MIN))"}
 
 要求：
@@ -60,7 +60,7 @@ function isNumber(raw: unknown): raw is number {
   return typeof raw === "number" && Number.isFinite(raw);
 }
 
-function parseModel(raw: unknown): ParsedCadModel {
+export function parseModel(raw: unknown): ParsedCadModel {
   if (!isObject(raw)) throw new Error("响应必须是 JSON 对象。");
   const { title, summary, params } = raw;
   // 以"哪个源码字段真有内容"作为判据：AI 常带一个空的 scad:""，
@@ -226,11 +226,13 @@ function dimensionChecksFor(
 }
 
 function resultOf(meta: CadMeta): CadResult {
-  const { id, title, summary, prompt, params, scad, script, engine, features, values, createdAt, size, triangles, volume, watertight, warnings, renderMs, renders } = meta;
+  const { id, title, summary, prompt, params, scad, script, engine, features, values, createdAt, size, triangles, volume, watertight, warnings, renderMs, renders, messages } = meta;
   const checks = dimensionChecksFor(features, size);
   return {
     id, title, summary, prompt, params, scad: scad ?? "", script, engine: engine ?? (script ? "b3d" : "scad"), features, values, createdAt, size, triangles, volume, watertight, warnings, renderMs,
     renderId: renders[0].id,
+    messages: messages ?? [],
+    status: "model",
     stlUrl: "/api/cad/" + id + "/stl",
     dimensionChecks: checks,
     stepUrl: engine === "b3d" || script ? "/api/cad/" + id + "/step" : undefined,
@@ -241,13 +243,36 @@ function renderRecord(values: CadValues, renderMs: number): RenderRecord {
   return { id: crypto.randomUUID(), at: new Date().toISOString(), values, renderMs };
 }
 
-export async function createCadModel(prompt: string, model: CadModelInput, rawValues?: unknown): Promise<CadResult> {
+/** 读取模型的对话上下文（供对话层拼 prompt）。 */
+export function loadCadConversation(id: string) {
+  const meta = readMeta(id);
+  return {
+    title: meta.title,
+    prompt: meta.prompt,
+    script: meta.script,
+    params: meta.params,
+    values: meta.values,
+    messages: meta.messages ?? [],
+    createdAt: meta.createdAt,
+  };
+}
+
+/** 只更新对话历史，不动几何（AI 本轮只反问时用）。 */
+export function saveCadConversation(id: string, messages: CadMessage[]): void {
+  const meta = readMeta(id);
+  const file = path.join(CAD_DIR, id, "meta.json");
+  const staged = file + ".tmp";
+  fs.writeFileSync(staged, JSON.stringify({ ...meta, messages }, null, 2));
+  fs.renameSync(staged, file);
+}
+
+export async function createCadModel(prompt: string, model: CadModelInput, rawValues?: unknown, messages: CadMessage[] = []): Promise<CadResult> {
   const input = parseModel(model);
   const defaults = Object.fromEntries(input.params.map(({ key, value }) => [key, value]));
   const values = rawValues === undefined ? defaults : normalizeValues(input.params, defaults, rawValues);
   const id = "cad_" + crypto.randomUUID();
   let stl: Buffer;
-  let normalized: Omit<CadMeta, "id" | "prompt" | "createdAt" | "values" | "renders" | "title" | "summary" | "params" | "scad" | "script" | "engine" | "features">;
+  let normalized: Pick<CadMeta, "size" | "triangles" | "volume" | "watertight" | "warnings" | "renderMs">;
   let renderedStep: Buffer | undefined;
   if (input.engine === "b3d") {
     const result = await renderBuild123d(input.script!, values);
@@ -260,7 +285,7 @@ export async function createCadModel(prompt: string, model: CadModelInput, rawVa
     normalized = { size: result.size, triangles: result.triangles, volume: result.volume, watertight: result.watertight, warnings: result.warnings, renderMs: result.renderMs };
   }
   const render = renderRecord(values, normalized.renderMs);
-  const meta: CadMeta = { ...input, ...normalized, id, prompt, createdAt: render.at, values, renders: [render] };
+  const meta: CadMeta = { ...input, ...normalized, id, prompt, createdAt: render.at, values, renders: [render], messages, status: "model" };
 
   fs.mkdirSync(CAD_DIR, { recursive: true });
   const staging = fs.mkdtempSync(path.join(CAD_DIR, ".cad-"));
@@ -390,6 +415,37 @@ export async function exportCadStep(id: string): Promise<Buffer> {
     const result = await renderBuild123d(meta.script, meta.values, true);
     if (!result.step) throw new CadError("STEP 导出失败。", 502, "step_failed");
     return result.step;
+  });
+}
+
+/** 在已有模型上应用 AI 的新一版脚本：保留 id、更新源码与参数、重渲染。 */
+export async function reviseCadModel(
+  id: string,
+  model: CadModelInput,
+  messages: CadMessage[],
+): Promise<CadResult> {
+  const input = parseModel(model);
+  return withCadModel(id, async (meta) => {
+    const nextMeta: CadMeta = {
+      ...meta,
+      ...input,
+      messages,
+      status: "model",
+      // 引擎可能从 scad 迁到 b3d，旧字段要清掉避免判定歧义
+      scad: input.scad ?? "",
+      script: input.script,
+    };
+    const defaults = Object.fromEntries(input.params.map(({ key, value }) => [key, value]));
+    // 只保留"用户手动改过"的参数：当前值 ≠ 上一版该参数的默认值。
+    // 否则 AI 改出来的新默认值会被旧值盖回去（踩过：说好长度改 200，实测还是 160）。
+    const kept: CadValues = {};
+    for (const param of meta.params) {
+      const current = meta.values[param.key];
+      if (!(param.key in defaults) || !Number.isFinite(current)) continue;
+      if (Math.abs(current - param.value) > 1e-9) kept[param.key] = current;
+    }
+    const values = normalizeValues(input.params, defaults, { ...kept });
+    return resultOf((await renderAndSave(nextMeta, values)).meta);
   });
 }
 

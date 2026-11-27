@@ -28,15 +28,39 @@ function formatSize(size: CadResult["size"]) {
   return size.map((value) => dimensionFormat.format(value)).join(" × ") + " mm";
 }
 
-async function generateCad(prompt: string): Promise<CadResult> {
-  const response = await fetch("/api/cad/generate", {
+type CadChatMessage = { role: "user" | "assistant"; content: string; at: string };
+type CadQuestion = { id: string; question: string; hint?: string };
+
+/** AI 先反问、还没出模型时的返回。 */
+type CadQuestions = {
+  id: string;
+  status: "questions";
+  prompt: string;
+  questions: CadQuestion[];
+  messages: CadChatMessage[];
+  createdAt: string;
+};
+
+type CadTurn = CadResult | CadQuestions;
+
+async function cadPost<T>(url: string, body: unknown): Promise<T> {
+  const response = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ prompt }),
+    body: JSON.stringify(body),
   });
-  if (response.ok) return response.json();
-  const body = (await response.json().catch(() => null)) as { error?: string; raw?: string } | null;
-  throw new Error([body?.error ?? `生成失败（${response.status}）`, body?.raw].filter(Boolean).join("\n\n"));
+  if (response.ok) return response.json() as Promise<T>;
+  const payload = (await response.json().catch(() => null)) as { error?: string; raw?: string } | null;
+  throw new Error([payload?.error ?? `请求失败（${response.status}）`, payload?.raw].filter(Boolean).join("\n\n"));
+}
+
+function generateCad(prompt: string): Promise<CadTurn> {
+  return cadPost<CadTurn>("/api/cad/generate", { prompt });
+}
+
+/** 回答反问，或在已有模型上提修改要求。 */
+function replyCad(id: string, message: string): Promise<CadTurn> {
+  return cadPost<CadTurn>(`/api/cad/${encodeURIComponent(id)}/reply`, { message });
 }
 
 async function generateTemplate(templateId: string): Promise<CadResult> {
@@ -62,6 +86,65 @@ export function CadView({ settings }: { settings: Settings }) {
   const [result, setResult] = useState<CadResult | null>(null);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<{ message: string; retry: () => void } | null>(null);
+  const [pending, setPending] = useState<CadQuestions | null>(null);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [chatText, setChatText] = useState("");
+  // 思考模型单轮要 30~60 秒，必须让用户看到还在跑
+  const [busySince, setBusySince] = useState(0);
+  const [elapsed, setElapsed] = useState(0);
+
+  const applyTurn = useCallback((next: CadTurn) => {
+    if (next.status === "questions") {
+      setPending(next);
+      setAnswers({});
+      setResult(null);
+      setError(null);
+      return;
+    }
+    setPending(null);
+    setAnswers({});
+    setResult(next);
+    setRecent((items) => [next, ...items.filter((item) => item.id !== next.id)].slice(0, 30));
+  }, []);
+
+  const sendMessage = async (text: string) => {
+    const id = pending?.id ?? result?.id;
+    if (!id || !text.trim() || generating) return;
+    setGenerating(true);
+    setError(null);
+    setBusySince(Date.now());
+    try {
+      applyTurn(await replyCad(id, text.trim()));
+      setChatText("");
+    } catch (e) {
+      setError({ message: (e as Error).message, retry: () => void sendMessage(text) });
+    } finally {
+      setGenerating(false);
+      setBusySince(0);
+    }
+  };
+
+  /** 把表单里的逐条回答拼成一段话交给模型。 */
+  const submitAnswers = () => {
+    if (!pending) return;
+    const lines = pending.questions
+      .map((q, i) => {
+        const value = (answers[q.id] ?? "").trim();
+        return value ? `${i + 1}. ${q.question}\n回答：${value}` : "";
+      })
+      .filter(Boolean);
+    if (lines.length === 0) return;
+    void sendMessage(lines.join("\n"));
+  };
+
+  useEffect(() => {
+    if (!busySince) {
+      setElapsed(0);
+      return;
+    }
+    const timer = setInterval(() => setElapsed(Math.round((Date.now() - busySince) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [busySince]);
 
   const updateRecent = useCallback((next: CadResult) => {
     setRecent((items) => items.map((item) => item.id === next.id ? next : item));
@@ -90,14 +173,14 @@ export function CadView({ settings }: { settings: Settings }) {
     if (!description.trim() || generating) return;
     setGenerating(true);
     setError(null);
+    setBusySince(Date.now());
     try {
-      const next = await generateCad(description.trim());
-      setResult(next);
-      setRecent((items) => [next, ...items].slice(0, 30));
+      applyTurn(await generateCad(description.trim()));
     } catch (e) {
       setError({ message: (e as Error).message, retry: () => void generate(description) });
     } finally {
       setGenerating(false);
+      setBusySince(0);
     }
   };
 
@@ -126,7 +209,7 @@ export function CadView({ settings }: { settings: Settings }) {
       <section className="panel cad-template-panel" aria-labelledby="cad-templates-title">
         <div className="cad-panel-title">
           <h1 id="cad-templates-title">常用零件</h1>
-          {generating && <span className="small muted cad-render-status"><span className="cad-spinner" aria-hidden="true" />生成中…</span>}
+          {generating && <span className="small muted cad-render-status"><span className="cad-spinner" aria-hidden="true" />思考中… {elapsed}s</span>}
         </div>
         <div className="cad-templates" role="list">
           {templates.map((template) => (
@@ -179,6 +262,52 @@ export function CadView({ settings }: { settings: Settings }) {
       </form>
 
       {error && <Failure message={error.message} busy={generating} retry={error.retry} />}
+      {pending && (
+        <section className="panel cad-questions" aria-labelledby="cad-questions-title">
+          <h1 id="cad-questions-title">还差几个信息</h1>
+          <p className="small muted">补齐后就能出模型。只填你知道的，其余留空让 AI 按常规取值。</p>
+          {pending.questions.map((question, index) => (
+            <label className="cad-question" key={question.id}>
+              <span>{index + 1}. {question.question}</span>
+              <input
+                className="input"
+                value={answers[question.id] ?? ""}
+                onChange={(event) => setAnswers({ ...answers, [question.id]: event.target.value })}
+                placeholder={question.hint ?? "填写具体数值"}
+                disabled={generating}
+              />
+            </label>
+          ))}
+          <div className="cad-input-actions">
+            <button type="button" className="btn btn-primary" onClick={submitAnswers} disabled={generating || Object.values(answers).every((value) => !value.trim())}>
+              {generating ? `生成中… ${elapsed}s` : "提交并生成"}
+            </button>
+            <span className="small muted">对话 {pending.messages.length} 条</span>
+          </div>
+        </section>
+      )}
+      {result && (
+        <section className="panel cad-chat" aria-labelledby="cad-chat-title">
+          <h1 id="cad-chat-title">继续调整</h1>
+          <p className="small muted">
+            直接说要改什么，模型会在当前这版上改，不会推倒重来。已对话 {(result.messages ?? []).length} 条。
+          </p>
+          <textarea
+            className="input cad-prompt"
+            rows={2}
+            value={chatText}
+            onChange={(event) => setChatText(event.target.value)}
+            placeholder="例如：托板长度改到 200，孔改成 M5"
+            disabled={generating}
+          />
+          <div className="cad-input-actions">
+            <button type="button" className="btn btn-primary" onClick={() => void sendMessage(chatText)} disabled={generating || !chatText.trim()}>
+              {generating ? `修改中… ${elapsed}s` : "发送修改要求"}
+            </button>
+            {error && <span className="small muted">{error.message.slice(0, 80)}</span>}
+          </div>
+        </section>
+      )}
       {result && (
         <CadPart
           key={result.id}

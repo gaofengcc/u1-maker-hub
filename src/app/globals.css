@@ -1930,3 +1930,34 @@ thead th {
     white-space: normal;
   }
 }
+
+/* 对话式生成：反问面板与"继续调整"输入区 */
+.cad-questions h1,
+.cad-chat h1 {
+  font-size: 1.05rem;
+  margin: 0 0 6px;
+}
+
+.cad-question {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 0;
+  font-size: 0.9rem;
+}
+
+.cad-question span {
+  line-height: 1.5;
+}
+
+.cad-chat textarea {
+  min-height: 56px;
+  resize: vertical;
+}
+
+@media (max-width: 560px) {
+  .cad-questions,
+  .cad-chat {
+    padding: 14px;
+  }
+}

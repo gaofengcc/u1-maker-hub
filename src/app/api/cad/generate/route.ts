@@ -1,5 +1,5 @@
 import { isIP } from "node:net";
-import { generateCadModel } from "@/lib/cad.ts";
+import { startCadConversation } from "@/lib/cadChat.ts";
 import { cadErrorResponse, readCadRequest } from "@/lib/cadHttp.ts";
 
 const WINDOW_MS = 60_000;
@@ -18,7 +18,7 @@ function retryAfter(request: Request): number {
     sweepAt = now + WINDOW_MS;
   }
   const recent = attempts.get(ip)?.filter((time) => time > now - WINDOW_MS) ?? [];
-  if (recent.length >= 5) return Math.ceil((recent[0] + WINDOW_MS - now) / 1000);
+  if (recent.length >= 12) return Math.ceil((recent[0] + WINDOW_MS - now) / 1000);
   attempts.set(ip, [...recent, now]);
   return 0;
 }
@@ -36,7 +36,7 @@ export async function POST(request: Request) {
     if (typeof prompt !== "string" || !prompt.trim()) {
       return Response.json({ error: "请输入零件说明。", code: "prompt" }, { status: 400 });
     }
-    return Response.json(await generateCadModel(prompt.trim()), { status: 201 });
+    return Response.json(await startCadConversation(prompt.trim()), { status: 201 });
   } catch (err) {
     return cadErrorResponse(err);
   }
