@@ -15,6 +15,17 @@ export type Favorite = ModelCard & {
   savedAt: string;
   /** Where the model was saved; missing on saves made before MakerWorld sync, which all came from the app. */
   sources?: FavoriteSource[];
+  /**
+   * Position inside the MakerWorld list the model came from, 0 = most recent. MakerWorld exposes no
+   * save timestamp, so that order is the only real signal we get; it is kept as a tie-breaker.
+   */
+  order?: number;
+  /**
+   * True when savedAt is a moment we actually observed: an in-app save, or the sync that first saw
+   * the model on MakerWorld. False for rows imported before we kept real times — their savedAt is
+   * only an import anchor and must not be shown as a save date.
+   */
+  timeKnown?: boolean;
 };
 
 /** The last MakerWorld sync, shown on the Saved page. */
@@ -62,7 +73,7 @@ export function addFavorite(card: ModelCard, site?: SiteId): Favorite[] {
   const list = listFavorites();
   const existing = list.find((f) => f.site === selectedSite && f.id === card.id);
   const sources = [...new Set<FavoriteSource>(["app", ...(existing ? sourcesOf(existing) : [])])];
-  write([{ ...snapshot(card), site: selectedSite, savedAt: new Date().toISOString(), sources }, ...list.filter((f) => !(f.site === selectedSite && f.id === card.id))]);
+  write([{ ...snapshot(card), site: selectedSite, savedAt: new Date().toISOString(), timeKnown: true, sources }, ...list.filter((f) => !(f.site === selectedSite && f.id === card.id))]);
   return listFavorites();
 }
 
@@ -87,20 +98,21 @@ export function removeFavorite(id: number, site?: SiteId): Favorite[] {
 export function mergeMakerWorld(likes: ModelCard[], collects: ModelCard[], site?: SiteId): Favorite[] {
   const selectedSite = resolveSite(site);
   const nowMs = Date.now();
-  // MakerWorld returns each list newest-first and exposes no collection timestamp (only the model's
-  // createTime), so the position in the response is the only ordering signal we have. Rank by it:
-  // collected models first, then liked ones, one second apart, so "recent" means something.
+  // MakerWorld exposes no save timestamp at all: hits[] carries only createTime (when the model was
+  // published). The position in the response is therefore the only ordering signal we get, so keep
+  // it as a rank. Collected models rank ahead of liked ones because the API gives nothing that could
+  // interleave the two lists. The rank is persisted as `order` and used as a tie-breaker; it is
+  // never turned into a date again (see below).
   const rank = new Map<string, number>();
   for (const [cards, base] of [
     [collects, 0],
-    [likes, 10_000],
+    [likes, 100_000],
   ] as const) {
     cards.forEach((card, i) => {
       const key = `${selectedSite}:${card.id}`;
       if (!rank.has(key)) rank.set(key, base + i);
     });
   }
-  const stamp = (key: string) => new Date(nowMs - (rank.get(key) ?? 0) * 1000).toISOString();
 
   const mw = new Map<string, { card: ModelCard; sources: FavoriteSource[] }>();
   for (const [cards, source] of [
@@ -122,17 +134,30 @@ export function mergeMakerWorld(likes: ModelCard[], collects: ModelCard[], site?
       const fromMw = mw.get(key);
       const previous = sourcesOf(f);
       const sources = [...previous.filter((s) => s === "app"), ...(fromMw?.sources ?? [])];
-      // Refresh the card and its rank. A model saved in the app too keeps its own timestamp so the
-      // user's own save does not jump around.
-      const savedAt = fromMw && !previous.includes("app") ? stamp(key) : f.savedAt;
-      return { ...f, ...(fromMw ? snapshot(fromMw.card) : {}), savedAt, sources };
+      // Refresh the card and the list order, but never savedAt: rewriting it on every sync is what
+      // made the page look sorted by "the last time we synced" instead of by the user's own saves.
+      return {
+        ...f,
+        ...(fromMw ? snapshot(fromMw.card) : {}),
+        order: rank.get(key) ?? f.order,
+        timeKnown: previous.includes("app") ? true : (f.timeKnown ?? false),
+        sources,
+      };
     })
     .filter((f) => f.sources!.length > 0);
   const known = new Set(list.map((f) => `${f.site}:${f.id}`));
-  // New on MakerWorld: stamped by their rank so the list keeps the account's own order.
+  // Seen for the first time: stamp once, newest first, and never rewrite it afterwards. From the
+  // next sync on, this timestamp is a real observation of when the model showed up in the account.
   const added = [...mw.entries()]
     .filter(([key]) => !known.has(key))
-    .map(([key, e]) => ({ ...snapshot(e.card), savedAt: stamp(key), site: selectedSite, sources: e.sources }));
+    .map(([key, e], i) => ({
+      ...snapshot(e.card),
+      site: selectedSite,
+      savedAt: new Date(nowMs - i * 1000).toISOString(),
+      order: rank.get(key),
+      timeKnown: true,
+      sources: e.sources,
+    }));
   write([...added, ...kept]);
   return listFavorites();
 }

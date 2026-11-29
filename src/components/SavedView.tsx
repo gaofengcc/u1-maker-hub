@@ -29,9 +29,10 @@ function savedAgo(iso: string, precise = false) {
 }
 
 const ORIGINS = [
-  { key: "all" },
-  { key: "app" },
-  { key: "mw" },
+  { key: "all", label: "saved.originAll" },
+  { key: "app", label: "saved.originApp" },
+  { key: "collect", label: "saved.originCollected" },
+  { key: "like", label: "saved.originLiked" },
 ] as const;
 
 const SOURCE_BADGES: Record<FavoriteSource, [string, string]> = {
@@ -59,12 +60,16 @@ export function SavedView() {
     const list = favorites.filter((f) => {
       const sources = sourcesOf(f.id, f.site);
       if (origin === "app" && !sources.includes("app")) return false;
-      if (origin === "mw" && !sources.some((s) => s !== "app")) return false;
+      if (origin === "collect" && !sources.includes("mw-collect")) return false;
+      if (origin === "like" && !sources.includes("mw-like")) return false;
       return !q || f.title.toLowerCase().includes(q) || f.creator.name.toLowerCase().includes(q);
     });
+    // `order` is the position MakerWorld returned the model in (0 = newest). It only breaks ties:
+    // rows imported before we kept real timestamps all share one timestamp.
+    const at = (f: (typeof list)[number]) => f.order ?? Number.MAX_SAFE_INTEGER;
     const by = {
-      recent: (a: (typeof list)[number], b: (typeof list)[number]) => b.savedAt.localeCompare(a.savedAt),
-      oldest: (a: (typeof list)[number], b: (typeof list)[number]) => a.savedAt.localeCompare(b.savedAt),
+      recent: (a: (typeof list)[number], b: (typeof list)[number]) => b.savedAt.localeCompare(a.savedAt) || at(a) - at(b),
+      oldest: (a: (typeof list)[number], b: (typeof list)[number]) => a.savedAt.localeCompare(b.savedAt) || at(b) - at(a),
       popular: (a: (typeof list)[number], b: (typeof list)[number]) => b.downloads - a.downloads,
       title: (a: (typeof list)[number], b: (typeof list)[number]) => a.title.localeCompare(b.title),
     }[sort];
@@ -122,7 +127,7 @@ export function SavedView() {
           <div className="chips" role="group" aria-label={t("saved.whereSaved")}>
             {ORIGINS.map((o) => (
               <button key={o.key} type="button" className="chip" aria-pressed={origin === o.key} onClick={() => setOrigin(o.key)}>
-                {t(o.key === "all" ? "saved.originAll" : o.key === "app" ? "saved.originApp" : "saved.originMakerWorld")}
+                {t(o.label)}
               </button>
             ))}
           </div>
@@ -159,7 +164,11 @@ export function SavedView() {
                   </span>
                 ))}
                 <span className="small muted">
-                  {sourcesOf(f.id, f.site).includes("app") ? t("saved.sourceSaved") : t("saved.sourceFound")} {savedAgo(f.savedAt)}
+                  {sourcesOf(f.id, f.site).includes("app")
+                    ? `${t("saved.sourceSaved")} ${savedAgo(f.savedAt)}`
+                    : f.timeKnown
+                      ? `${t("saved.sourceFound")} ${savedAgo(f.savedAt)}`
+                      : t("saved.timeUnknown")}
                 </span>
               </span>
             </div>
