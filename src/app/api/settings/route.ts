@@ -6,6 +6,7 @@ import { DEFAULT_PRICE_PER_KG } from "@/lib/format.ts";
 import { isPlugRef } from "@/lib/homeassistant.ts";
 import { resolveSite } from "@/lib/sites.ts";
 import { checkLanTarget } from "@/lib/lanOnly.ts";
+import { parseHhMm } from "@/lib/quietHours.ts";
 
 export async function GET() {
   return NextResponse.json(publicSettings());
@@ -20,8 +21,20 @@ export async function PUT(req: Request) {
   const body = await readJson<{
     printerHost?: string; tools?: ToolLoad[]; haUrl?: string; haToken?: string | null; haPlug?: string; site?: string;
     aiEnabled?: boolean; aiBaseUrl?: string; aiModel?: string; aiKey?: string | null;
+    quietHours?: { sleep?: unknown; lowNoise?: unknown };
   }>(req);
-  const patch: Parameters<typeof writeSettings>[0] = { site: resolveSite(body.site) };
+  const patch: Parameters<typeof writeSettings>[0] = {
+    site: body.site ? resolveSite(body.site) : readSettings().site ?? resolveSite(),
+  };
+  if (body.quietHours && typeof body.quietHours === "object") {
+    const current = readSettings().quietHours ?? {};
+    const next = { ...current };
+    const sleep = body.quietHours.sleep;
+    if (isQuietWindow(sleep)) next.sleep = sleep;
+    const lowNoise = body.quietHours.lowNoise;
+    if (isLowNoiseWindow(lowNoise)) next.lowNoise = lowNoise;
+    patch.quietHours = next;
+  }
   if (typeof body.printerHost === "string") {
     const host = body.printerHost.trim();
     if (host && !/^(https?:\/\/)?[\w.-]+(:\d+)?\/?$/.test(host)) {
@@ -86,3 +99,15 @@ export async function PUT(req: Request) {
 }
 
 export const POST = PUT;
+
+function isQuietWindow(value: unknown): value is { enabled: boolean; start: string; end: string } {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Record<string, unknown>;
+  return typeof item.enabled === "boolean" && typeof item.start === "string" && parseHhMm(item.start) !== null && typeof item.end === "string" && parseHhMm(item.end) !== null;
+}
+
+function isLowNoiseWindow(value: unknown): value is { enabled: boolean; start: string; end: string; speedPct: number; cavityFanPct: number } {
+  if (!isQuietWindow(value)) return false;
+  const item = value as Record<string, unknown>;
+  return Number.isInteger(item.speedPct) && Number(item.speedPct) >= 20 && Number(item.speedPct) <= 100 && Number.isInteger(item.cavityFanPct) && Number(item.cavityFanPct) >= 0 && Number(item.cavityFanPct) <= 100;
+}

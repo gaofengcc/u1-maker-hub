@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import type { QuietHours, QuietWindow } from "@/lib/store.ts";
 import type { ToolLoad } from "@/lib/slicer.ts";
 import { api, DEFAULT_PRICE_PER_KG, formatDate, inkFor, mwImage } from "@/lib/format";
 import { SITES, type SiteId } from "@/lib/sites";
@@ -21,6 +22,7 @@ type PublicSettings = {
   aiBaseUrl: string;
   aiModel: string;
   aiKeySet: boolean;
+  quietHours: QuietHours;
 };
 
 type LoginStep = { status: "ok" } | { status: "code"; email: string } | { status: "tfa"; tfaKey: string };
@@ -45,9 +47,170 @@ export function SettingsView({ initial, filaments, demoMode = false }: { initial
       <PrinterPanel s={s} onChange={setS} />
       <AiPanel s={s} onChange={setS} />
       <PowerPanel s={s} onChange={setS} />
+      <QuietHoursPanel s={s} onChange={setS} />
       <ToolsPanel s={s} onChange={setS} filaments={filaments} />
       <SessionPanel />
     </main>
+  );
+}
+
+const DEFAULT_SLEEP_WINDOW: QuietWindow = { enabled: false, start: "23:00", end: "07:00" };
+const DEFAULT_LOW_NOISE_WINDOW: NonNullable<QuietHours["lowNoise"]> = {
+  enabled: false,
+  start: "22:00",
+  end: "23:00",
+  speedPct: 60,
+  cavityFanPct: 30,
+};
+
+function QuietHoursPanel({ s, onChange }: { s: PublicSettings; onChange: (s: PublicSettings) => void }) {
+  const [sleep, setSleep] = useState<QuietWindow>({ ...DEFAULT_SLEEP_WINDOW, ...(s.quietHours?.sleep ?? {}) });
+  const [lowNoise, setLowNoise] = useState<QuietWindow & { speedPct: number; cavityFanPct: number }>({
+    ...DEFAULT_LOW_NOISE_WINDOW,
+    ...(s.quietHours?.lowNoise ?? {}),
+  });
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  const save = async () => {
+    setSaving(true);
+    setSaved(false);
+    try {
+      onChange(await api<PublicSettings>("/api/settings", { method: "PUT", body: JSON.stringify({ quietHours: { sleep, lowNoise } }) }));
+      setSaved(true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="panel">
+      <h2>{t("settings.quietHours.title")}</h2>
+      <div className="field">
+        <label className="label" htmlFor="quiet-sleep-enabled">
+          <input
+            id="quiet-sleep-enabled"
+            type="checkbox"
+            checked={sleep.enabled}
+            onChange={(e) => {
+              setSleep({ ...sleep, enabled: e.target.checked });
+              setSaved(false);
+            }}
+          />{" "}
+          {t("settings.quietHours.sleepTitle")}
+        </label>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <label className="small muted">
+            {t("settings.quietHours.start")}
+            <input
+              className="input"
+              type="time"
+              value={sleep.start}
+              onChange={(e) => {
+                setSleep({ ...sleep, start: e.target.value });
+                setSaved(false);
+              }}
+            />
+          </label>
+          <label className="small muted">
+            {t("settings.quietHours.end")}
+            <input
+              className="input"
+              type="time"
+              value={sleep.end}
+              onChange={(e) => {
+                setSleep({ ...sleep, end: e.target.value });
+                setSaved(false);
+              }}
+            />
+          </label>
+        </div>
+        <span className="small muted">{t("settings.quietHours.sleepHint")}</span>
+      </div>
+
+      <div className="field">
+        <label className="label" htmlFor="quiet-low-noise-enabled">
+          <input
+            id="quiet-low-noise-enabled"
+            type="checkbox"
+            checked={lowNoise.enabled}
+            onChange={(e) => {
+              setLowNoise({ ...lowNoise, enabled: e.target.checked });
+              setSaved(false);
+            }}
+          />{" "}
+          {t("settings.quietHours.lowNoiseTitle")}
+        </label>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <label className="small muted">
+            {t("settings.quietHours.start")}
+            <input
+              className="input"
+              type="time"
+              value={lowNoise.start}
+              onChange={(e) => {
+                setLowNoise({ ...lowNoise, start: e.target.value });
+                setSaved(false);
+              }}
+            />
+          </label>
+          <label className="small muted">
+            {t("settings.quietHours.end")}
+            <input
+              className="input"
+              type="time"
+              value={lowNoise.end}
+              onChange={(e) => {
+                setLowNoise({ ...lowNoise, end: e.target.value });
+                setSaved(false);
+              }}
+            />
+          </label>
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <label className="small muted">
+            {t("settings.quietHours.speedPct")}
+            <input
+              className="input"
+              type="number"
+              min={20}
+              max={100}
+              step={1}
+              value={lowNoise.speedPct}
+              onChange={(e) => {
+                setLowNoise({ ...lowNoise, speedPct: Number(e.target.value) });
+                setSaved(false);
+              }}
+            />
+            {t("settings.quietHours.percent")}
+          </label>
+          <label className="small muted">
+            {t("settings.quietHours.cavityFanPct")}
+            <input
+              className="input"
+              type="number"
+              min={0}
+              max={100}
+              step={1}
+              value={lowNoise.cavityFanPct}
+              onChange={(e) => {
+                setLowNoise({ ...lowNoise, cavityFanPct: Number(e.target.value) });
+                setSaved(false);
+              }}
+            />
+            {t("settings.quietHours.percent")}
+          </label>
+        </div>
+        <span className="small muted">{t("settings.quietHours.lowNoiseHint")}</span>
+      </div>
+
+      <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+        <button type="button" className="btn btn-primary" disabled={saving} onClick={() => void save()}>
+          {saving ? t("settings.quietHours.saving") : t("settings.quietHours.save")}
+        </button>
+        {saved && <span className="small" style={{ color: "var(--accent-ink)" }}>{t("settings.quietHours.saved")}</span>}
+      </div>
+    </section>
   );
 }
 

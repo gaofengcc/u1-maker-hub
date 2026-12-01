@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import type { Job } from "@/lib/jobs.ts";
+import { phaseAt } from "@/lib/quietHours.ts";
+import type { QuietHours } from "@/lib/store.ts";
 import type { PlateChange, PlateEntry } from "@/lib/plate.ts";
 import type { PrintOptions, ToolLoad } from "@/lib/slicer.ts";
 import { sourceForSite, type SiteId } from "@/lib/sites.ts";
@@ -19,15 +21,41 @@ import { useCreatorSupports, useSupportsOption } from "@/lib/useCreatorSupports"
 import { DownloadIcon, SendIcon } from "./Icons";
 
 type Props = {
-  settings: { site: SiteId; logins: Record<SiteId, boolean>; printerConfigured: boolean; tools: ToolLoad[] };
+  settings: { site: SiteId; logins: Record<SiteId, boolean>; printerConfigured: boolean; tools: ToolLoad[]; quietHours?: QuietHours };
   modes: Mode[];
   defaults: PrintOptions;
 };
 
 const meshKey = (e: PlateEntry) => (e.uploadId ? `upload:${e.uploadId}:${e.plate}` : `mw:${e.site}:${e.instanceId}:${e.plate}`);
 
+function useSleepWindow(initial?: QuietHours) {
+  const [quietHours, setQuietHours] = useState<QuietHours | undefined>(initial);
+  const [, setClock] = useState(0);
+
+  useEffect(() => {
+    if (initial) return;
+    let alive = true;
+    void api<{ quietHours?: QuietHours }>("/api/settings")
+      .then((settings) => {
+        if (alive) setQuietHours(settings.quietHours);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [initial]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setClock((value) => value + 1), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  return phaseAt(new Date(), quietHours) === "sleep";
+}
+
 /** Several models printed together: the list, the packed layout on the U1 bed, and the print buttons. */
 export function PlateView({ settings, modes, defaults }: Props) {
+  const sleepWindow = useSleepWindow(settings.quietHours);
   const { entries, ready, update, remove, clear } = usePlate();
   const [meshes, setMeshes] = useState<Record<string, MeshData>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -173,7 +201,7 @@ export function PlateView({ settings, modes, defaults }: Props) {
         </section>
         {job && (
           <section className="panel" style={{ maxWidth: 560, marginTop: 16 }}>
-            <JobProgress job={job} onSend={sendExisting} onPrint={() => startExisting(1)} printerConfigured={settings.printerConfigured} tools={settings.tools} />
+            <JobProgress job={job} onSend={sendExisting} onPrint={() => startExisting(1)} printerConfigured={settings.printerConfigured} tools={settings.tools} sleepBlocked={sleepWindow} autoPrint={autoPrint} />
           </section>
         )}
       </main>
@@ -276,7 +304,13 @@ export function PlateView({ settings, modes, defaults }: Props) {
           </section>
 
           <section className="panel mobile-sticky-actions" style={{ order: 5 }}>
-            <button type="button" className="btn btn-primary btn-lg" disabled={busy || !fits || !settings.printerConfigured} onClick={() => start(true)}>
+            <button
+              type="button"
+              className="btn btn-primary btn-lg"
+              disabled={busy || !fits || !settings.printerConfigured || (sleepWindow && autoPrint)}
+              title={sleepWindow && autoPrint ? t("settings.quietHours.sleepButtonTitle") : undefined}
+              onClick={() => start(true)}
+            >
               <SendIcon size={20} /> {bedCount > 1 ? t("plate.slicePlatesAndPrint", { count: bedCount }) : t("plate.sliceAndPrint")}
             </button>
             <AutoPrintToggle value={autoPrint} onChange={setAutoPrint} />
@@ -290,9 +324,9 @@ export function PlateView({ settings, modes, defaults }: Props) {
               {bedCount > 1 ? t("plate.slicePlatesOnly", { count: bedCount }) : t("plate.sliceOnly")}
             </button>
             {submitError && <div className="notice error">{submitError}</div>}
-            {job && <JobProgress job={job} onSend={() => sendExisting(1)} onPrint={() => startExisting(1)} printerConfigured={settings.printerConfigured} tools={settings.tools} />}
+            {job && <JobProgress job={job} onSend={() => sendExisting(1)} onPrint={() => startExisting(1)} printerConfigured={settings.printerConfigured} tools={settings.tools} sleepBlocked={sleepWindow} autoPrint={autoPrint} />}
             {job && job.plates && job.plates.length > 1 && (
-              <JobPlates job={job} busy={busy} printerConfigured={settings.printerConfigured} tools={settings.tools} onSend={sendExisting} onStart={startExisting} />
+              <JobPlates job={job} busy={busy} printerConfigured={settings.printerConfigured} tools={settings.tools} onSend={sendExisting} onStart={startExisting} sleepBlocked={sleepWindow} autoPrint={autoPrint} />
             )}
           </section>
         </aside>
@@ -309,6 +343,8 @@ function JobPlates({
   tools,
   onSend,
   onStart,
+  sleepBlocked,
+  autoPrint,
 }: {
   job: Job;
   busy: boolean;
@@ -316,6 +352,8 @@ function JobPlates({
   tools: ToolLoad[];
   onSend: (plate: number) => void;
   onStart: (plate: number) => void;
+  sleepBlocked: boolean;
+  autoPrint: boolean;
 }) {
   return (
     <ol className="job-plates" aria-label={t("plate.plates")}>
@@ -335,7 +373,8 @@ function JobPlates({
             <button
               type="button"
               className={`btn btn-sm${p.remoteName ? "" : " btn-primary"}`}
-              disabled={busy || !printerConfigured}
+              disabled={busy || !printerConfigured || (sleepBlocked && (autoPrint || Boolean(p.remoteName && !p.started)))}
+              title={sleepBlocked && (autoPrint || Boolean(p.remoteName && !p.started)) ? t("settings.quietHours.sleepButtonTitle") : undefined}
               onClick={() => (p.remoteName && !p.started ? onStart(i + 1) : onSend(i + 1))}
             >
               <SendIcon size={14} /> {p.remoteName ? (p.started ? t("plate.printAgain") : t("plate.startPrint")) : t("plate.printPlate", { number: i + 1 })}

@@ -152,6 +152,18 @@ export async function runGcode(script: string) {
   return moonraker(`/printer/gcode/script?script=${encodeURIComponent(script)}`, { method: "POST" }, undefined, 120_000);
 }
 
+/** 读取腔体外循环风扇当前占空比；接口读不到有效值时返回 null。 */
+export async function cavityFanSpeed(): Promise<number | null> {
+  try {
+    const result = await moonraker<{ status?: Record<string, Obj> }>("/printer/objects/query?fan_generic%20cavity_fan");
+    const fan = result.status?.["fan_generic cavity_fan"];
+    const speed = fan?.speed;
+    return typeof speed === "number" && Number.isFinite(speed) && speed >= 0 && speed <= 1 ? speed : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Uploads G-code to the printer's gcodes folder, optionally starting it right away. */
 export async function uploadGcode(file: string, remoteName: string, startPrint: boolean) {
   const form = new FormData();
@@ -239,4 +251,3 @@ export function safeRemoteName(title: string) {
     .slice(0, 60);
   return `${stem || "print"}_${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "")}.gcode`;
 }
-
