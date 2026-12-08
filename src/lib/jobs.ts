@@ -12,7 +12,6 @@ import type { PlateTransform } from "./geometry.ts";
 import type { PlateEntry } from "./plate.ts";
 import { combineProjects } from "./combine.ts";
 import { getStatus, PrinterError, runGcode, safeRemoteName, startPrint, uploadGcode } from "./printer.ts";
-import { phaseAt } from "./quietHours.ts";
 import { uploadCoverPath, uploadFilePath, uploadProjectPath, type UploadKind } from "./uploads.ts";
 import { isSiteId, isSourceId, siteForSource, sourceForSite, type SiteId, type SourceId } from "./sites.ts";
 
@@ -182,11 +181,6 @@ export function printJob(id: string, plate = 1): Job {
   const job = getJob(id);
   if (!job) throw new Error("Job not found.");
   if (job.source === "sm-intl") throw new PrinterError("Snapmaker Space 作业仅支持上传。", 409);
-  const quiet = readSettings().quietHours;
-  if (phaseAt(new Date(), quiet) === "sleep") {
-    const w = quiet?.sleep;
-    throw new PrinterError(`现在是休眠时段（${w?.start}–${w?.end}），打印机不工作。时段结束后再点开打。`, 409);
-  }
   if (job.status === "running") throw new Error("This job is still running.");
   const count = job.plates?.length ?? 1;
   if (!Number.isInteger(plate) || plate < 1 || plate > count) throw new Error(`This job has no plate ${plate}.`);
@@ -420,11 +414,6 @@ async function uploadTarget(job: Job, plate: number) {
 async function startTarget(job: Job, plate: number) {
   // 在发出任何打印机命令之前，再检查作业是否允许启动。
   if (job.source === "sm-intl") throw new PrinterError("Snapmaker Space 作业仅支持上传。", 409);
-  const quiet = readSettings().quietHours;
-  if (phaseAt(new Date(), quiet) === "sleep") {
-    const w = quiet?.sleep;
-    throw new PrinterError(`现在是休眠时段（${w?.start}–${w?.end}），打印机不工作。时段结束后再点开打。`, 409);
-  }
   const target = job.plates?.[plate - 1];
   const label = target ? ` · plate ${plate} of ${job.plates!.length}` : "";
   const remoteName = target?.remoteName ?? job.remoteName;

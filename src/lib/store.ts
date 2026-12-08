@@ -13,13 +13,6 @@ const SETTINGS_FILE = path.join(DATA_DIR, "settings.json");
 export type BambuUser = { uid?: string | number; name?: string; avatar?: string };
 export type BambuAccount = { token?: string; refreshToken?: string; user?: BambuUser; savedAt?: string };
 
-/** 一个按本地时间计算的时段窗口；start/end 为 HH:MM，start 大于 end 表示跨零点。 */
-export type QuietWindow = { enabled: boolean; start: string; end: string };
-export type QuietHours = {
-  sleep?: QuietWindow;
-  lowNoise?: QuietWindow & { speedPct: number; cavityFanPct: number };
-};
-
 export type Settings = {
   bambuToken?: string;
   bambuRefreshToken?: string;
@@ -39,17 +32,12 @@ export type Settings = {
     model?: string;
     apiKey?: string;
   };
-  quietHours?: QuietHours;
   /** 上次用过的打印参数，新任务默认从这里起步（合并自公开仓库的 printDefaults）。 */
   printDefaults?: Partial<Record<string, unknown>>;
 };
 
 const DEFAULT_SETTINGS: Settings = {
   site: DEFAULT_SITE,
-  quietHours: {
-    sleep: { enabled: false, start: "23:00", end: "07:00" },
-    lowNoise: { enabled: false, start: "22:00", end: "23:00", speedPct: 60, cavityFanPct: 30 },
-  },
   tools: [
     { preset: "Snapmaker PLA SnapSpeed @U1", color: "#F5F5F0" },
     { preset: "Snapmaker PLA SnapSpeed @U1", color: "#1F2328" },
@@ -129,7 +117,6 @@ export function publicSettings() {
     aiBaseUrl: s.ai?.baseUrl ?? process.env.AI_BASE_URL ?? "https://api.deepseek.com/v1",
     aiModel: s.ai?.model ?? process.env.AI_MODEL ?? "deepseek-v4-flash",
     aiKeySet: Boolean(s.ai?.apiKey || process.env.DEEPSEEK_API_KEY || process.env.AI_API_KEY),
-    quietHours: s.quietHours ?? DEFAULT_SETTINGS.quietHours!,
   };
 }
 

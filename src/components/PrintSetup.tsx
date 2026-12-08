@@ -3,8 +3,6 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Job } from "@/lib/jobs.ts";
-import { phaseAt } from "@/lib/quietHours.ts";
-import type { QuietHours } from "@/lib/store.ts";
 import type { PrintOptions, ToolLoad } from "@/lib/slicer.ts";
 import type { CheckLevel } from "@/lib/stl.ts";
 import type { MeshData } from "@/lib/previewMesh";
@@ -44,7 +42,7 @@ export type Setup = {
 };
 
 type Props = {
-  settings: { printerConfigured: boolean; tools: ToolLoad[]; quietHours?: QuietHours };
+  settings: { printerConfigured: boolean; tools: ToolLoad[] };
   modes: Mode[];
   defaults: PrintOptions;
   /** A new key is another model: size, orientation, colours and the job start over. */
@@ -95,38 +93,12 @@ const LEVEL_BADGE: Record<CheckLevel, [string, string]> = {
   error: ["red", t("print.problem")],
 };
 
-function useSleepWindow(initial?: QuietHours) {
-  const [quietHours, setQuietHours] = useState<QuietHours | undefined>(initial);
-  const [, setClock] = useState(0);
-
-  useEffect(() => {
-    if (initial) return;
-    let alive = true;
-    void api<{ quietHours?: QuietHours }>("/api/settings")
-      .then((settings) => {
-        if (alive) setQuietHours(settings.quietHours);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [initial]);
-
-  useEffect(() => {
-    const timer = setInterval(() => setClock((value) => value + 1), 30_000);
-    return () => clearInterval(timer);
-  }, []);
-
-  return phaseAt(new Date(), quietHours) === "sleep";
-}
-
 export function shortPreset(p: string) {
   return p.replace(/ @(Snapmaker )?U1.*$/, "").replace(/^Snapmaker /, "");
 }
 
 export function PrintSetup(props: Props) {
   const { settings, modes, defaults, sourceKey, plates, plate, onPlate, slots, filamentCount, estimate } = props;
-  const sleepWindow = useSleepWindow(settings.quietHours);
   const [mode, setMode] = useState(modes[0]?.key ?? "fast");
   const [processOverrides, setProcessOverrides] = useState<Record<string, string>>({});
   const [baseOptions, setOptions] = useState<PrintOptions>(defaults);
@@ -393,13 +365,7 @@ export function PrintSetup(props: Props) {
 
         <section className="panel mobile-sticky-actions" style={{ order: 7 }}>
           {props.notice}
-          <button
-            type="button"
-            className="btn btn-primary btn-lg"
-            disabled={blocked || !settings.printerConfigured || (sleepWindow && autoPrint)}
-            title={sleepWindow && autoPrint ? t("settings.quietHours.sleepButtonTitle") : undefined}
-            onClick={() => start(true)}
-          >
+          <button type="button" className="btn btn-primary btn-lg" disabled={blocked || !settings.printerConfigured} onClick={() => start(true)}>
             <SendIcon size={20} /> {t("print.sliceAndSend")}
           </button>
           <AutoPrintToggle value={autoPrint} onChange={setAutoPrint} />
@@ -432,7 +398,7 @@ export function PrintSetup(props: Props) {
           )}
           {tooBig && <div className="notice error">{t("print.tooBig", { n: size })}</div>}
           {error && <div className="notice error">{error}</div>}
-          {job && <JobProgress job={job} onSend={sendExisting} onPrint={printExisting} printerConfigured={settings.printerConfigured} tools={settings.tools} sleepBlocked={sleepWindow} autoPrint={autoPrint} />}
+          {job && <JobProgress job={job} onSend={sendExisting} onPrint={printExisting} printerConfigured={settings.printerConfigured} tools={settings.tools} />}
         </section>
       </aside>
     </div>
@@ -519,7 +485,7 @@ function ToolSelect({
   );
 }
 
-export function JobProgress({ job, onSend, onPrint, printerConfigured, tools, sleepBlocked = false, autoPrint = false }: { job: Job; onSend?: () => void; onPrint?: () => void; printerConfigured: boolean; tools: ToolLoad[]; sleepBlocked?: boolean; autoPrint?: boolean }) {
+export function JobProgress({ job, onSend, onPrint, printerConfigured, tools }: { job: Job; onSend?: () => void; onPrint?: () => void; printerConfigured: boolean; tools: ToolLoad[] }) {
   const needsLogin = job.source !== "sm-intl" && (job.errorCode === "login_required" || job.errorCode === "token_expired");
   const sliced = job.files.gcode.length > 0;
   const sent = job.steps.find((s) => s.key === "upload")?.state === "done";
@@ -582,24 +548,12 @@ export function JobProgress({ job, onSend, onPrint, printerConfigured, tools, sl
             <DownloadIcon size={14} /> {t("print.u1ThreeMf")}
           </a>
           {!sent && onSend && job.status !== "running" && (
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              onClick={onSend}
-              disabled={!printerConfigured || (sleepBlocked && autoPrint)}
-              title={sleepBlocked && autoPrint ? t("settings.quietHours.sleepButtonTitle") : undefined}
-            >
+            <button type="button" className="btn btn-sm btn-primary" onClick={onSend} disabled={!printerConfigured}>
               <SendIcon size={14} /> {t("print.sendToPrinter")}
             </button>
           )}
           {sent && !started && onPrint && job.status !== "running" && (
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              onClick={onPrint}
-              disabled={!printerConfigured || sleepBlocked}
-              title={sleepBlocked ? t("settings.quietHours.sleepButtonTitle") : undefined}
-            >
+            <button type="button" className="btn btn-sm btn-primary" onClick={onPrint} disabled={!printerConfigured}>
               {t("print.startPrint")}
             </button>
           )}
