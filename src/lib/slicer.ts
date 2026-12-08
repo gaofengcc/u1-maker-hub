@@ -60,6 +60,20 @@ const ALLOWED_OVERRIDES = new Set([
   "seam_position", "seam_slope_type", "seam_slope_conditional", "ironing_type", "brim_type", "brim_width",
 ]);
 
+export const AUTHOR_OVERRIDE_KEYS = [
+  "spiral_mode", "spiral_mode_smooth", "spiral_mode_max_xy_smoothing", "wall_loops", "wall_generator",
+  "outer_wall_line_width", "line_width", "top_shell_layers", "bottom_shell_layers", "top_surface_pattern",
+  "sparse_infill_density", "sparse_infill_pattern", "enable_prime_tower", "brim_type", "brim_width",
+  "enable_support", "support_threshold_angle", "layer_height", "initial_layer_print_height", "seam_position",
+  "ironing_type", "raft_first_layer_density", "filament_type", "filament_colour",
+] as const;
+const AUTHOR_COUPLED_KEYS = new Set([
+  "nozzle_temperature", "nozzle_temperature_initial_layer", "textured_plate_temp", "hot_plate_temp",
+  "outer_wall_speed", "inner_wall_speed", "initial_layer_speed", "travel_speed", "filament_flow_ratio",
+  "filament_max_volumetric_speed", "fan_max_speed", "fan_min_speed", "close_fan_the_first_x_layers",
+]);
+const AUTHOR_OVERRIDE_SET = new Set<string>(AUTHOR_OVERRIDE_KEYS);
+
 /** 过滤掉白名单外的键；值统一转字符串并截断，防止超长内容写进配置。 */
 function pickAllowedOverrides(input: Record<string, string> | undefined): Record<string, string> {
   if (!input || typeof input !== "object" || Array.isArray(input)) return {};
@@ -70,6 +84,31 @@ function pickAllowedOverrides(input: Record<string, string> | undefined): Record
     out[key] = String(value).slice(0, 32);
   }
   return out;
+}
+
+function pickAuthorOverrides(input: Record<string, unknown> | undefined, strict = false): Record<string, string> {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return {};
+  const out: Record<string, string> = {};
+  for (const [key, raw] of Object.entries(input)) {
+    if (!AUTHOR_OVERRIDE_SET.has(key) && !(strict && AUTHOR_COUPLED_KEYS.has(key))) continue;
+    if (!(typeof raw === "string" || typeof raw === "number" || typeof raw === "boolean" || Array.isArray(raw))) continue;
+    const value = Array.isArray(raw) ? raw.map(String).join(",") : String(raw);
+    out[key] = value.slice(0, 64);
+  }
+  return out;
+}
+
+function readAppliedParams(file: string): Record<string, string> {
+  const text = fs.readFileSync(file, "utf8");
+  const start = text.indexOf("CONFIG_BLOCK_START");
+  const end = text.indexOf("CONFIG_BLOCK_END", start < 0 ? 0 : start);
+  const block = start >= 0 ? text.slice(start, end >= 0 ? end : undefined) : text;
+  const result: Record<string, string> = {};
+  for (const line of block.split(/\r?\n/)) {
+    const match = /^;\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
+    if (match) result[match[1]] = match[2];
+  }
+  return result;
 }
 
 /** The print presets offered in the UI. Each is an official U1 process plus the reliability changes and its own overrides. */
@@ -205,6 +244,8 @@ export type SliceRequest = {
   filamentTypes: string[];
   /** 推荐或调用方指定的切片参数，优先级高于档位预设、低于用户可见选项。 */
   overrides?: Record<string, string>;
+  authorOverrides?: Record<string, unknown>;
+  strictAuthor?: boolean;
   plate?: number; // 0 = all plates
   /** Resize and rotate the plate as one piece. */
   transform?: PlateTransform;
@@ -219,6 +260,7 @@ export type SliceResult = {
   log: string;
   /** Set with adaptive layers: the thinnest and thickest layer in mm, and whether the slicer used them. */
   layers?: { min: number; max: number; applied: boolean };
+  appliedParams: Record<string, string>;
 };
 
 /**
@@ -315,7 +357,7 @@ export async function sliceSnapmakerProfile(req: Pick<SliceRequest, "input" | "w
     fs.writeFileSync(file, await plate.async("nodebuffer"));
     gcodeFiles.push(file);
   }
-  return { gcodeFiles, exported3mf, log };
+  return { gcodeFiles, exported3mf, log, appliedParams: readAppliedParams(gcodeFiles[0]) };
 }
 
 export async function sliceForU1(req: SliceRequest): Promise<SliceResult> {
@@ -330,6 +372,11 @@ export async function sliceForU1(req: SliceRequest): Promise<SliceResult> {
   const machine = flattenPreset(U1_MACHINE);
   for (const [key, value] of Object.entries(RELIABILITY_MACHINE)) setKey(machine, key, value);
   const process = flattenPreset(mode.process);
+  const authorProcessOverrides = pickAuthorOverrides(req.authorOverrides, req.strictAuthor);
+  for (const [key, value] of Object.entries(authorProcessOverrides)) {
+    if (key === "filament_type" || key === "filament_colour") continue;
+    setKey(process, key, value);
+  }
   // 只接受已知的工艺参数键：切片请求来自浏览器，若不限制，任何能调接口的人都能把
   // machine_start_gcode 之类的机器级指令塞进要上机的 G-code。这里在唯一入口处收口。
   const overrides = {
@@ -379,6 +426,10 @@ export async function sliceForU1(req: SliceRequest): Promise<SliceResult> {
     const fullConfigPath = path.join(presetDir, "full_config.json");
     await run(SLICER_BIN, [...presetArgs, "--export-settings", fullConfigPath, probe], req.workDir, onLog, req.timeoutMs);
     const fullConfig = JSON.parse(fs.readFileSync(fullConfigPath, "utf8"));
+    for (const [key, value] of Object.entries(authorProcessOverrides)) {
+      const current = fullConfig[key];
+      fullConfig[key] = Array.isArray(current) ? current.map(() => value) : value;
+    }
     // Step 2: swap it into the project so no Bambu-only value survives.
     onLog("Replacing the Bambu settings inside the 3MF");
     if (!isIdentity(transform)) onLog(describeTransform(transform));
@@ -436,7 +487,7 @@ export async function sliceForU1(req: SliceRequest): Promise<SliceResult> {
     layers = { min: plan.min, max: plan.max, applied: layersApplied(gcodeFiles[0], plan) };
     if (!layers.applied) onLog("The slicer did not use the adaptive layers: this print has equal layers.");
   }
-  return { gcodeFiles, exported3mf: path.join(outDir, exportName), log: log.join("\n"), layers };
+  return { gcodeFiles, exported3mf: path.join(outDir, exportName), log: log.join("\n"), layers, appliedParams: readAppliedParams(gcodeFiles[0]) };
 }
 
 function describeTransform(t: PlateTransform) {

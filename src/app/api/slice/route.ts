@@ -9,6 +9,8 @@ type Body = {
   mode?: string;
   options?: Partial<PrintOptions>;
   overrides?: Record<string, string>;
+  authorOverrides?: Record<string, unknown>;
+  strictAuthor?: boolean;
   site?: string;
 };
 
@@ -25,6 +27,8 @@ export async function POST(req: NextRequest) {
     mode,
     options: { ...DEFAULT_OPTIONS, ...(body.options ?? {}) },
     overrides: body.overrides ?? {},
+    authorOverrides: body.authorOverrides ?? {},
+    strictAuthor: body.strictAuthor ?? false,
     site: body.site ?? req.nextUrl.searchParams.get("site") ?? undefined,
   });
   return NextResponse.json(task, { status: 202 });

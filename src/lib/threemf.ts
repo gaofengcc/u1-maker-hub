@@ -21,6 +21,16 @@ export type CreatorPreset = {
   plateCount: number;
   /** model_settings.config 中带对象级意图覆盖的对象数。 */
   objectOverrides: number;
+  nozzleTemperature?: number;
+  bedTemperature?: number;
+  flowRatio?: number;
+  spiralMode?: boolean;
+  topShellLayers?: number;
+  bottomShellLayers?: number;
+  outerWallLineWidth?: number;
+  outerWallSpeed?: number;
+  initialLayerSpeed?: number;
+  maxVolumetricSpeed?: number;
 };
 
 export type ProjectInfo = {
@@ -107,6 +117,16 @@ export async function readProject(file: string): Promise<ProjectInfo> {
     printer,
     plateCount: plates.length || 1,
     objectOverrides,
+    ...optionalNumber("nozzleTemperature", settings.nozzle_temperature),
+    ...optionalNumber("bedTemperature", settings.textured_plate_temp ?? settings.hot_plate_temp),
+    ...optionalNumber("flowRatio", settings.filament_flow_ratio),
+    ...(String(firstValue(settings.spiral_mode)) === "1" ? { spiralMode: true } : String(firstValue(settings.spiral_mode)) === "0" ? { spiralMode: false } : {}),
+    ...optionalNumber("topShellLayers", settings.top_shell_layers),
+    ...optionalNumber("bottomShellLayers", settings.bottom_shell_layers),
+    ...optionalNumber("outerWallLineWidth", settings.outer_wall_line_width),
+    ...optionalNumber("outerWallSpeed", settings.outer_wall_speed),
+    ...optionalNumber("initialLayerSpeed", settings.initial_layer_speed),
+    ...optionalNumber("maxVolumetricSpeed", settings.filament_max_volumetric_speed),
   } : null;
 
   return {
@@ -212,6 +232,11 @@ function stringValue(value: unknown): string {
 function numberValue(value: unknown): number | null {
   const n = Number(String(firstValue(value) ?? "").replace(/%$/, ""));
   return Number.isFinite(n) ? n : null;
+}
+
+function optionalNumber(key: string, value: unknown): Record<string, number> {
+  const n = numberValue(value);
+  return n == null ? {} : { [key]: n };
 }
 
 function percentValue(value: unknown): number | null {

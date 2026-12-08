@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Job } from "@/lib/jobs.ts";
 import type { PrintOptions, ToolLoad } from "@/lib/slicer.ts";
+import type { AuthorProfileDiff } from "@/lib/authorProfile.ts";
 import type { CheckLevel } from "@/lib/stl.ts";
 import type { MeshData } from "@/lib/previewMesh";
 import type { NewPlateEntry } from "@/lib/usePlate";
@@ -36,6 +37,8 @@ export type Setup = {
   mode: string;
   options: PrintOptions;
   overrides?: Record<string, string>;
+  authorOverrides?: Record<string, unknown>;
+  strictAuthor?: boolean;
   plate: number;
   transform: { scale: number; rotation: number; orient?: Orient };
   filamentToTool: number[];
@@ -76,6 +79,7 @@ type Props = {
   designId?: number;
   site?: string;
   modelPreset?: ModelPreset | null;
+  authorDiff?: AuthorProfileDiff | null;
 
   /** False blocks slicing (for example without the Bambu login); `notice` says why. */
   canSlice: boolean;
@@ -101,6 +105,8 @@ export function PrintSetup(props: Props) {
   const { settings, modes, defaults, sourceKey, plates, plate, onPlate, slots, filamentCount, estimate } = props;
   const [mode, setMode] = useState(modes[0]?.key ?? "fast");
   const [processOverrides, setProcessOverrides] = useState<Record<string, string>>({});
+  const [authorOverrides, setAuthorOverrides] = useState<Record<string, unknown>>({});
+  const [strictAuthor, setStrictAuthor] = useState(false);
   const [baseOptions, setOptions] = useState<PrintOptions>(defaults);
   // The U1 settings replace the creator's, so supports start from what the creator used.
   const supportsOption = useSupportsOption(baseOptions, setOptions, props.creatorSupports, defaults);
@@ -185,6 +191,8 @@ export function PrintSetup(props: Props) {
     mode,
     options,
     overrides: processOverrides,
+    authorOverrides,
+    strictAuthor,
     plate: p,
     transform: { scale: size / 100, rotation: shown ? rotation : 0, orient: shown ? orient : undefined },
     filamentToTool,
@@ -251,6 +259,10 @@ export function PrintSetup(props: Props) {
             modelPreset={props.modelPreset}
             onOverridesChange={setProcessOverrides}
             onPresetMode={setMode}
+            authorDiff={props.authorDiff}
+            onAuthorOverridesChange={setAuthorOverrides}
+            strictAuthor={strictAuthor}
+            onStrictAuthorChange={setStrictAuthor}
           />
         </div>
         {props.footer}

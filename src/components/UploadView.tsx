@@ -241,6 +241,8 @@ export function UploadView({ settings, modes, defaults, initialId }: Props) {
               mode: s.mode,
               options: s.options,
               overrides: s.overrides,
+              authorOverrides: s.authorOverrides,
+              strictAuthor: s.strictAuthor,
               plate: s.plate,
               transform: s.transform,
               filamentToTool: s.filamentToTool,

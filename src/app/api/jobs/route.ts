@@ -21,6 +21,8 @@ type Body = {
   mode?: string;
   options?: Partial<PrintOptions>;
   overrides?: Record<string, string>;
+  authorOverrides?: Record<string, unknown>;
+  strictAuthor?: boolean;
   plate?: number;
   transform?: { scale?: number; rotation?: number; orient?: unknown };
   filamentToTool?: number[];
@@ -79,6 +81,8 @@ export async function POST(req: Request) {
       mode,
       options: { ...DEFAULT_OPTIONS, ...(b.options ?? {}) },
       overrides: b.overrides,
+      authorOverrides: b.authorOverrides,
+      strictAuthor: Boolean(b.strictAuthor),
       plate,
       transform: cleanTransform(b.transform),
       filamentToTool: Array.isArray(b.filamentToTool) ? b.filamentToTool.map(Number) : [],

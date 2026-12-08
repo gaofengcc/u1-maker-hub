@@ -13,7 +13,7 @@ import { FavoriteButton } from "./FavoriteButton";
 import { PrintSetup, type ColorSlot, type Mode } from "./PrintSetup";
 import { DownloadIcon, ExternalIcon, HeartIcon, PrintsIcon } from "./Icons";
 import { loadPreviewMesh } from "@/lib/previewMesh";
-import { useCreatorSupports } from "@/lib/useCreatorSupports";
+import { useAuthorDiff, useCreatorSupports } from "@/lib/useCreatorSupports";
 
 type Props = {
   design: ModelDetail;
@@ -58,6 +58,7 @@ export function ModelView({ design, site, settings, modes, defaults, filamentPre
   const instance = design.instances.find((i) => i.id === instanceId) ?? design.instances[0];
   const [plate, setPlate] = useState(1);
   const creatorSupports = useCreatorSupports(instance ? [{ instanceId: instance.id, site }] : [], settings.loggedIn);
+  const authorDiff = useAuthorDiff(instance?.id, site, !!instance);
   const [picture, setPicture] = useState(0);
 
   const slots = useMemo(() => (instance ? slotsFor(instance, instance.plates.length > 1 ? plate : 0) : []), [instance, plate]);
@@ -234,6 +235,7 @@ export function ModelView({ design, site, settings, modes, defaults, filamentPre
         estimate={{ label: t("model.makerWorldTime"), seconds: selectedPlate?.seconds ?? instance.seconds, grams: selectedPlate?.grams ?? instance.grams }}
         mesh={{ load: () => loadPreviewMesh(instance.id, printedPlate, site), autoShow: false, available: settings.loggedIn }}
         creatorSupports={creatorSupports}
+        authorDiff={authorDiff}
         instanceId={instance.id}
         designId={design.id}
         site={site}
@@ -270,6 +272,8 @@ export function ModelView({ design, site, settings, modes, defaults, filamentPre
               mode: s.mode,
               options: s.options,
               overrides: s.overrides,
+              authorOverrides: s.authorOverrides,
+              strictAuthor: s.strictAuthor,
               plate: printedPlate,
               transform: s.transform,
               filamentToTool: s.filamentToTool,

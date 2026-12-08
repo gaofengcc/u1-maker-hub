@@ -6,6 +6,7 @@ import { PRINT_MODE_LAYER_HEIGHTS } from "@/lib/printModeMetadata.ts";
 import { t } from "@/lib/i18n";
 import { api, duration } from "@/lib/format";
 import type { ModelHints } from "@/lib/modelHints.ts";
+import type { AuthorProfileDiff } from "@/lib/authorProfile.ts";
 
 export type EstimateValue = { seconds?: number; grams?: number; cached?: boolean };
 export type RecommendationPreset = {
@@ -42,6 +43,10 @@ export type PrintOptionsPanelProps = {
   hintConflicts?: string[];
   onOverridesChange?: (overrides: Record<string, string>) => void;
   onPresetMode?: (mode: string) => void;
+  authorDiff?: AuthorProfileDiff | null;
+  onAuthorOverridesChange?: (overrides: Record<string, unknown>) => void;
+  strictAuthor?: boolean;
+  onStrictAuthorChange?: (value: boolean) => void;
 };
 
 type MetricsLike = {
@@ -126,6 +131,21 @@ const LAYER_HINTS: Record<Options["layers"], string> = {
 function Tag({ kind }: { kind: "strength" | "success" | "looks" }) {
   const map = { strength: ["blue", t("print.strength")], success: ["orange", t("print.printSuccess")], looks: ["purple", t("print.looks")] } as const;
   return <span className={`badge ${map[kind][0]}`}>{map[kind][1]}</span>;
+}
+
+function AuthorDiffView({ diff, showAll, onShowAll, onApply, strictAuthor, onStrictAuthorChange }: { diff: AuthorProfileDiff; showAll: boolean; onShowAll: () => void; onApply: () => void; strictAuthor: boolean; onStrictAuthorChange?: (value: boolean) => void }) {
+  const visible = showAll ? diff.rows : diff.rows.filter((row) => row.severity === 1);
+  return <div className="author-diff">
+    <div className="author-diff-summary">{t("print.authorDiffSummary", { printer: diff.printer, changed: diff.totals.changed, critical: diff.totals.critical, coupled: diff.totals.machineCoupled })}</div>
+    {!diff.printer.includes("Snapmaker U1") && <div className="notice small">{t("print.authorDiffWarning", { printer: diff.printer })}</div>}
+    <div className="author-diff-table" role="table">
+      <div className="author-diff-row author-diff-head" role="row"><span>{t("print.authorDiffCategory")}</span><span>{t("print.authorDiffParameter")}</span><span>{t("print.authorDiffAuthorValue")}</span><span>{t("print.authorDiffU1Value")}</span><span>{t("print.authorDiffStatus")}</span></div>
+      {visible.map((row) => <div className={`author-diff-row severity-${row.severity}`} role="row" key={row.key}><span>{row.category}</span><span>{row.severity === 1 && row.verdict === "copy" ? <b className="author-diff-critical-dot">●</b> : null}{row.label}</span><span>{row.authorValue}</span><span>{row.u1Value}</span><span>{row.verdict === "copy" ? <em className="badge red">{t("print.authorDiffCopy")}</em> : row.verdict === "u1-calibrated" ? <em className="badge">{t("print.authorDiffCalibrated")}</em> : row.verdict === "author-changed" ? <em className="badge blue">{t("print.authorDiffChanged")}</em> : <span className="author-diff-muted">—</span>}</span></div>)}
+    </div>
+    {!showAll && diff.rows.length > visible.length && <button type="button" className="btn btn-sm" onClick={onShowAll}>{t("print.authorDiffAll", { count: diff.totals.changed })}</button>}
+    <button type="button" className="btn btn-sm btn-primary" onClick={onApply}>{t("print.authorDiffApply")}</button>
+    <label className="small author-diff-strict"><input type="checkbox" checked={strictAuthor} onChange={(e) => onStrictAuthorChange?.(e.target.checked)} /> {t("print.authorDiffStrict")}</label>
+  </div>;
 }
 
 function Seg<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
@@ -344,8 +364,8 @@ type TabKey = "model" | "recommend" | "speed" | "custom";
 
 /** 四档打印参数面板。旧调用方不传模型信息时，推荐档使用当前默认值并保持可用。 */
 export function PrintOptionsPanel(props: PrintOptionsPanelProps) {
-  const { value, defaults, onChange, creatorSupports = null, instanceId, designId, plate = 1, site, modelPreset, onOverridesChange, onPresetMode } = props;
-  const [active, setActive] = useState<TabKey>("recommend");
+  const { value, defaults, onChange, creatorSupports = null, instanceId, designId, plate = 1, site, modelPreset, onOverridesChange, onPresetMode, onAuthorOverridesChange, strictAuthor = false, onStrictAuthorChange } = props;
+  const [active, setActive] = useState<TabKey>("model");
   const [loaded, setLoaded] = useState<PrintOptionsPanelProps["recommendations"]>(props.recommendations ?? null);
   const [creatorPreset, setCreatorPreset] = useState<ModelPreset | null>(props.modelPreset ?? null);
   const [metrics, setMetrics] = useState<MetricsLike | null>(null);
@@ -356,12 +376,15 @@ export function PrintOptionsPanel(props: PrintOptionsPanelProps) {
   const [error, setError] = useState<string | null>(null);
   const [hints, setHints] = useState<ModelHints | null>(props.hints ?? null);
   const [hintConflicts, setHintConflicts] = useState<string[]>(props.hintConflicts ?? []);
+  const [authorDiff, setAuthorDiff] = useState<AuthorProfileDiff | null>(props.authorDiff ?? null);
+  const [showAllAuthorRows, setShowAllAuthorRows] = useState(false);
 
   useEffect(() => {
     setLoaded(props.recommendations ?? null);
     setCreatorPreset(props.modelPreset ?? null);
     setHints(props.hints ?? null);
     setHintConflicts(props.hintConflicts ?? []);
+    setAuthorDiff(props.authorDiff ?? null);
     if (!instanceId) {
       setMetrics(null);
       return;
@@ -388,6 +411,9 @@ export function PrintOptionsPanel(props: PrintOptionsPanelProps) {
       .catch(() => {
         /* recommendation is optional and the current defaults remain usable */
       });
+    api<{ diff?: AuthorProfileDiff | null }>(`/api/profile/${encodeURIComponent(instanceId)}${site ? `?site=${encodeURIComponent(site)}` : ""}`)
+      .then((result) => { if (alive) setAuthorDiff(result.diff ?? null); })
+      .catch(() => { /* optional author diff */ });
     return () => {
       alive = false;
     };
@@ -494,14 +520,7 @@ export function PrintOptionsPanel(props: PrintOptionsPanelProps) {
       {error && <div className="notice error small" role="alert">{error}</div>}
       {active === "model" && (
         <div className="opt-row" style={{ display: "block" }}>
-          <div className="opt-text">
-            <span className="opt-title">{t("print.modelPresetReadOnly")}</span>
-            {creatorPreset ? <>
-              <span className="opt-desc">{t("print.modelPresetSummary", { layer: creatorPreset.layerHeight ?? "—", material: creatorPreset.material ?? "—", machine: creatorPreset.machine ?? "—", plates: creatorPreset.plateCount ?? "—" })}</span>
-              <span className="opt-hint">{t("print.modelPresetInfill", { pattern: creatorPreset.infillPattern ?? "—", angle: creatorPreset.supportAngle ?? "—" })}</span>
-            </> : <span className="opt-desc">{t("print.modelPresetFallback")}</span>}
-          </div>
-          {creatorPreset && <button type="button" className="btn btn-sm" onClick={() => apply({ ...defaults, ...(creatorPreset.options ?? {}) })}>{t("print.applyCreatorPreset")}</button>}
+          {authorDiff ? <AuthorDiffView diff={authorDiff} showAll={showAllAuthorRows} onShowAll={() => setShowAllAuthorRows(true)} strictAuthor={strictAuthor} onStrictAuthorChange={onStrictAuthorChange} onApply={() => onAuthorOverridesChange?.(Object.fromEntries(authorDiff.rows.filter((row) => row.verdict === "copy").map((row) => [row.key, row.authorValue])))} /> : <div className="opt-text"><span className="opt-title">{t("print.modelPresetReadOnly")}</span><span className="opt-desc">{t("print.modelPresetFallback")}</span></div>}
         </div>
       )}
       {active === "recommend" && (

@@ -1,0 +1,13 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { buildAuthorProfileDiff, readProjectSettings } from "../src/lib/authorProfile.ts";
+import { sliceForU1, DEFAULT_OPTIONS } from "../src/lib/slicer.ts";
+const input = "/tmp/vase1200324.3mf";
+const diff = await buildAuthorProfileDiff(input);
+const authorOverrides = Object.fromEntries(diff.rows.filter((row) => row.verdict === "copy").map((row) => [row.key, row.authorValue]));
+const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "verify-author-slice-"));
+const result = await sliceForU1({ input, workDir, mode: "standard", options: DEFAULT_OPTIONS, tools: [{ preset: "Snapmaker PLA @U1", color: "#F2754E" }, { preset: "Snapmaker PLA @U1", color: "#FFFFFF" }, { preset: "Snapmaker PLA @U1", color: "#FFFFFF" }, { preset: "Snapmaker PLA @U1", color: "#FFFFFF" }], filamentToTool: [0], filamentTypes: ["PETG"], authorOverrides, timeoutMs: 900000 });
+const keys = ["spiral_mode", "wall_loops", "outer_wall_line_width", "top_shell_layers", "bottom_shell_layers", "sparse_infill_density"];
+const gcode = fs.readFileSync(result.gcodeFiles[0], "utf8");
+console.log(JSON.stringify({ appliedParams: Object.fromEntries(keys.map((key) => [key, result.appliedParams[key]])), totalLayerNumber: Number(/total layer number:\s*(\d+)/i.exec(gcode)?.[1] ?? 0), gcode: result.gcodeFiles[0] }, null, 2));

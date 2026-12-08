@@ -28,6 +28,8 @@ export type SliceTask = {
   mode: PrintMode;
   options: PrintOptions;
   overrides: Record<string, string>;
+  authorOverrides: Record<string, unknown>;
+  strictAuthor: boolean;
   site?: string;
   result: { minutes: number; grams: number; layers: number } | null;
   cached: boolean;
@@ -35,7 +37,7 @@ export type SliceTask = {
   error: string | null;
 };
 
-type SliceTaskInput = Pick<SliceTask, "instanceId" | "plate" | "mode" | "options" | "overrides" | "site"> & { file?: string };
+type SliceTaskInput = Pick<SliceTask, "instanceId" | "plate" | "mode" | "options" | "overrides" | "site"> & { file?: string; authorOverrides?: Record<string, unknown>; strictAuthor?: boolean };
 
 const registry: Map<string, SliceTask> = ((globalThis as { __u1SliceTasks?: Map<string, SliceTask> }).__u1SliceTasks ??= new Map());
 let active = false;
@@ -77,6 +79,8 @@ export function createSliceTask(input: SliceTaskInput): SliceTask {
     elapsedMs: 0,
     options: normalizeOptions(input.options),
     overrides: normalizeOverrides(input.overrides),
+    authorOverrides: input.authorOverrides ?? {},
+    strictAuthor: Boolean(input.strictAuthor),
     result: null,
     cached: false,
     sourceKey: null,
@@ -177,6 +181,8 @@ async function runTask(task: SliceTask) {
         mode: task.mode,
         options: task.options,
         overrides: task.overrides,
+        authorOverrides: task.authorOverrides,
+        strictAuthor: task.strictAuthor,
         tools: settings.tools,
         filamentToTool: mapping,
         filamentTypes: info.filaments.map((f) => f.type),
@@ -232,6 +238,8 @@ function cacheKey(bytes: Buffer, task: SliceTask) {
     mode: task.mode,
     options: task.options,
     overrides: task.overrides,
+    authorOverrides: task.authorOverrides,
+    strictAuthor: task.strictAuthor,
   })).digest("hex");
   return `${fileHash}|${overrideHash}|${SLICE_CACHE_VERSION}`;
 }

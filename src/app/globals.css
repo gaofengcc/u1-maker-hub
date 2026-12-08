@@ -541,6 +541,18 @@ img {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.author-diff { display: flex; flex-direction: column; gap: 8px; }
+.author-diff-summary { font-size: 13px; line-height: 1.5; }
+.author-diff-table { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; }
+.author-diff-row { display: grid; grid-template-columns: 54px minmax(100px, 1.3fr) minmax(65px, 1fr) minmax(65px, 1fr) minmax(86px, 1fr); gap: 8px; align-items: center; padding: 7px 8px; font-size: 12px; border-bottom: 1px solid var(--border); min-width: 440px; }
+.author-diff-row:last-child { border-bottom: 0; }
+.author-diff-head { background: var(--surface-2); color: var(--muted); font-weight: 600; }
+.author-diff-row.severity-1 { color: var(--text); }
+.author-diff-row.severity-2 { color: var(--muted); }
+.author-diff-row.severity-3 { color: var(--muted); }
+.author-diff-critical-dot { color: var(--danger); margin-right: 4px; }
+.author-diff-muted { color: var(--faint); }
+.author-diff-strict { display: flex; align-items: center; gap: 6px; }
 .stats {
   display: flex;
   gap: 10px;

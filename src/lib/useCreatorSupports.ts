@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { PrintOptions } from "./slicer.ts";
 import type { SiteId } from "./sites.ts";
+import type { AuthorProfileDiff as AuthorDiff } from "./authorProfile.ts";
 
 type Supports = PrintOptions["supports"];
 type Profile = { instanceId: number; site?: SiteId };
@@ -64,4 +65,37 @@ export function useSupportsOption(options: PrintOptions, setOptions: (o: PrintOp
     if (next.supports !== value.supports) setChoice(next.supports);
   };
   return { value, defaults, onChange, forget: () => setChoice(null) };
+}
+
+const diffCache = new Map<string, Promise<AuthorDiff | null>>();
+
+/** The author-vs-U1 parameter table for one print profile, or null while unknown / unavailable. */
+export function useAuthorDiff(instanceId: number | null | undefined, site: SiteId | undefined, enabled: boolean): AuthorDiff | null {
+  const url = instanceId ? `/api/profile/${instanceId}${site ? `?site=${site}` : ""}` : "";
+  const [state, setState] = useState<{ url: string; diff: AuthorDiff | null } | null>(null);
+
+  useEffect(() => {
+    if (!enabled || !url) return;
+    let alive = true;
+    let pending = diffCache.get(url);
+    if (!pending) {
+      pending = fetch(url)
+        .then(async (res) => {
+          if (!res.ok) return null;
+          const body = (await res.json()) as { diff?: AuthorDiff | null };
+          return body.diff ?? null;
+        })
+        .catch(() => null);
+      pending.catch(() => diffCache.delete(url));
+      diffCache.set(url, pending);
+    }
+    pending.then((diff) => {
+      if (alive) setState({ url, diff });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [url, enabled]);
+
+  return state?.url === url ? state.diff : null;
 }
